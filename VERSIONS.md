@@ -196,7 +196,7 @@ The plan, with the reasoning behind each version and the phases inside it, is
 | Version | Name | Difficulty | Estimate | What exists at the end | Status |
 |---|---|---|---|---|---|
 | **v6** | Triage Skeleton | Moderate | 2-3 days | Reports stored per sample and analyzer version, analyzers run in an isolated child process, worker triages, read API | done |
-| **v7** | Structure Analysis | **Hard** | 3-4 days | PE, ELF and Mach-O parsed: sections, entropy, imports, exports, imphash, overlay | pending |
+| **v7** | Structure Analysis | **Hard** | 3-4 days | PE, ELF and Mach-O parsed: sections, entropy, imports, exports, imphash, overlay | done |
 | **v8** | Content Extraction | Moderate | 2-3 days | Strings, indicator candidates, resources, archives, OLE and OOXML under caps | pending |
 | **v9** | Packing and Reputation | Moderate-Hard | 3-4 days | Packing signals, rule pack, Authenticode, allowlist, offline-default reputation | pending |
 | **v10** | Feature Vector and Profile | Moderate | 2-3 days | Versioned static feature vector, triage signal, detonation profile, re-triage | pending |
@@ -225,6 +225,30 @@ verdict field, no score, and no `clean` or `malicious` anywhere in what it produ
 a test asserts as much. Triage also never finishes a job and never records a
 `RunOutcome`, because every one of the five describes an execution and static triage
 executes nothing.
+
+### v7 — Structure Analysis
+
+**Goal:** the executable formats are parsed properly, and the parsing cannot take the
+system down.
+
+**Delivers**
+- A generated test corpus: `tests/corpus.py` builds valid PE, ELF and Mach-O images, and
+  corrupts them in one named way at a time
+- A normalised structure model, so three formats produce one shape downstream
+- `pe_structure` and `pe_symbols`: headers, sections with measured entropy, overlay,
+  imports, exports, imphash
+- `elf_structure`: sections, segments, interpreter, DT_NEEDED, symbol table
+- `macho_structure`: a deliberately shallow in-house reader - header, load commands,
+  segments, sections, linked libraries; fat binaries listed rather than described
+- A sixteen-file adversarial battery, run in process and under isolation
+
+**The habit this version establishes:** a header field is a claim, not a measurement.
+Every size is checked against the file, and where the two disagree the disagreement is
+recorded as a fact rather than resolved in favour of either.
+
+**Parser choice:** pefile and pyelftools, both pure Python, because this code is handed
+malformed input on purpose and an exception is a recorded failure while a memory-safety
+fault is only a contained one.
 
 ---
 

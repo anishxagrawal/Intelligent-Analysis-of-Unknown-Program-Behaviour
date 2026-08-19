@@ -30,6 +30,9 @@ from app.config import Settings
 from app.domain.models import Sample, StaticReport
 from app.logging import get_logger
 from app.storage.base import SampleStorage, StorageError
+from app.triage.analyzers.elf import ElfStructureAnalyzer
+from app.triage.analyzers.macho import MachOStructureAnalyzer
+from app.triage.analyzers.pe import PeStructureAnalyzer, PeSymbolsAnalyzer
 from app.triage.analyzers.universal import DEFAULT_UNIVERSAL_ANALYZERS
 from app.triage.base import ANALYZER_VERSION, AnalyzerResult, TriageReport
 from app.triage.isolation import IsolationLimits, run_analyzers_isolated
@@ -51,8 +54,20 @@ def default_registry() -> AnalyzerRegistry:
 
     One place, so the API can answer "what would run against this file type"
     with the same list the worker would actually run.
+
+    Universal analyzers come first, deliberately. They cannot be misled by a
+    malformed structure, so a file whose format analyzer dies still has a
+    description - which is the case static triage exists for.
     """
-    return AnalyzerRegistry(DEFAULT_UNIVERSAL_ANALYZERS)
+    return AnalyzerRegistry(
+        [
+            *DEFAULT_UNIVERSAL_ANALYZERS,
+            PeStructureAnalyzer(),
+            PeSymbolsAnalyzer(),
+            ElfStructureAnalyzer(),
+            MachOStructureAnalyzer(),
+        ]
+    )
 
 
 class TriageService:

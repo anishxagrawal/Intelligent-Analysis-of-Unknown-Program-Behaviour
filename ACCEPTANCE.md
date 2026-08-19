@@ -313,3 +313,54 @@ and for this at once.
 /jobs/{id}/triage` answers 404 both for a job whose sample has not been analysed and for
 one claimed by a worker with triage switched off. The report says which analyzer version
 produced it, and nothing claims analysis happened when it did not.
+
+
+## v7 — Structure Analysis
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-32 | PE sections, entropy, imports and imphash match known values for the test corpus | `tests/acceptance/test_v7_criteria.py` | done |
+| AC-33 | A header claim contradicting the real file is recorded as a contradiction | `tests/acceptance/test_v7_criteria.py` | done |
+| AC-29 | A parser that crashes does not stop the worker or fail the job — re-proved with real parsers | `tests/acceptance/test_v7_criteria.py` | done |
+| AC-41 | No Stage 2 output contains verdict vocabulary — re-proved across four more analyzers | `tests/acceptance/test_v7_criteria.py` | done |
+
+### What "v7 complete" means
+
+Three executable formats are parsed and described: PE headers, sections, entropy,
+overlay, imports, exports and imphash; ELF header, sections, segments, interpreter,
+DT_NEEDED list and symbol table; Mach-O header, load commands, segments, sections and
+linked libraries. Every one of them runs inside the v6 isolation harness, and a battery
+of sixteen deliberately malformed files produces recorded results rather than a dead
+worker. 633 tests green, coverage 96% against the 90% gate, ruff clean, mypy strict
+clean.
+
+It does **not** mean the formats are fully understood. Specifically:
+
+**Parsers were chosen for their failure modes, not their coverage.** pefile and
+pyelftools are pure Python, so a malformed input produces an exception the harness
+records. LIEF covers more and is the industry default, but it is native code being
+handed deliberately hostile bytes, and its failures are memory-safety faults that the
+harness can only contain. That trade is deliberate and it costs coverage: no .NET
+metadata, no resource tree walk, no debug directory.
+
+**The Mach-O reader is deliberately shallow.** It is written here because neither
+dependency covers the format. It reads the header, walks the load commands, and reports
+segments, sections and linked libraries. It does not read symbol tables, does not decode
+code signatures, and does not describe an architecture inside a fat binary — a universal
+file is reported as fat with its contents listed, because picking one image to stand for
+the file would answer a question nobody asked.
+
+**Nothing here interprets what it finds.** An entropy of 7.99, an import table with two
+entries and an entry point outside every section are all recorded as measurements.
+Reading them together as evidence of packing is v9. Calling the file bad is Stage 6.
+
+**The test corpus is built, not collected.** Every binary these tests parse is generated
+by `tests/corpus.py`: harmless by construction, regenerable, and corruptible in one named
+way at a time. That is the right corpus for testing a parser and the wrong one for
+measuring detection, which needs real samples and belongs to the evaluation work in
+Stage 6.
+
+**Entropy is measured, not trusted.** Every section's entropy is computed from the bytes
+the file actually holds at the declared offset, clamped to the real file. A section
+declaring a gigabyte inside a two-kilobyte file reports the entropy of what is there and
+a contradiction saying so.

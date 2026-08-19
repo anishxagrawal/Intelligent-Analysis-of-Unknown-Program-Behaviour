@@ -20,6 +20,12 @@ dependencies = [
     "python-multipart>=0.0.9",
     "cryptography>=42.0",
     "alembic>=1.13",
+    # Stage 2 format parsers. Both are pure Python, which is the reason they
+    # were chosen over LIEF: they parse attacker-controlled bytes, and a bug in
+    # a pure-Python parser is an exception the triage harness already records
+    # rather than a memory-safety fault in a native library.
+    "pefile>=2024.8",
+    "pyelftools>=0.31",
 ]
 
 [project.optional-dependencies]
@@ -102,3 +108,12 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = "tests.*"
 ignore_errors = true
+
+# The format parsers ship no type information. Their return values are checked
+# at the boundary instead: everything taken from them is passed through int(),
+# str() or sanitise_name() before it reaches a report, because the values are
+# derived from attacker-controlled bytes and are not trusted to be well-typed
+# either.
+[[tool.mypy.overrides]]
+module = ["pefile", "elftools.*"]
+ignore_missing_imports = true
