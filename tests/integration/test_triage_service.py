@@ -302,4 +302,11 @@ class TestConfiguredService:
         )
 
         assert service.analyzer_version == ANALYZER_VERSION
-        assert service.registry.applicable(FileType.UNKNOWN) == ("byte_profile", "chunk_entropy")
+        # Everything that does not depend on a container format: byte
+        # statistics and the two text analyzers.
+        assert service.registry.applicable(FileType.UNKNOWN) == (
+            "byte_profile",
+            "chunk_entropy",
+            "strings",
+            "indicators",
+        )

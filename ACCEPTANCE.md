@@ -364,3 +364,70 @@ Stage 6.
 the file actually holds at the declared offset, clamped to the real file. A section
 declaring a gigabyte inside a two-kilobyte file reports the entropy of what is there and
 a contradiction saying so.
+
+
+## v8 — Content Extraction
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-34 | Strings and indicators are stored as candidates with offsets, and are never executed or used as paths | `tests/acceptance/test_v8_criteria.py` | done |
+| AC-35 | Archive inspection enforces entry count, ratio and depth limits | `tests/acceptance/test_v8_criteria.py` | done |
+| AC-36 | Macro presence and source are extracted as inert data from OLE and OOXML | `tests/acceptance/test_v8_criteria.py` | done |
+| AC-30 | Analyzer memory is capped; a decompression bomb is refused and recorded | `tests/acceptance/test_v8_criteria.py` | done, except the Windows memory cap |
+| AC-31 | Every cap hit is recorded on the report rather than silently truncating | `tests/unit/test_strings_analyzer.py`, `tests/unit/test_archive_analyzer.py` | done |
+
+### What "v8 complete" means
+
+The readable content of a sample is extracted and recorded: ASCII and UTF-16LE strings
+with their offsets; URL, address, host, email, registry and path candidates with the
+string each came from and a defanged rendering; the PE resource tree with embedded files
+recognised by magic bytes; ZIP entries under count, ratio and total-size limits; compound
+file streams with VBA macro source recovered and stored as text; and OOXML parts with
+macros, external relationships, remote templates and DDE fields. 775 tests green,
+coverage 96% against the 90% gate, ruff clean, mypy strict clean.
+
+Three things are worth stating plainly, because they are the ones that could be
+misunderstood later.
+
+**A candidate is not a finding.** A URL in a string table is a string with the shape of a
+URL in a file that has not been run. Nothing here validates, resolves or contacts
+anything; the network is never touched. What v8 produces is a list of things to look for
+in Stage 4's telemetry, which is what makes them useful and what makes reporting them as
+observed behaviour wrong.
+
+**Extraction changes nothing about what this system does.** A path found in a sample is
+never opened. Macro source is decompressed and stored as a string, and nothing compiles,
+evaluates or interprets it. Archive entry names are never joined to a filesystem path,
+which makes Zip Slip inapplicable rather than handled. Every one of those is pinned by a
+test, so a change that broke one would have to delete the test that says so.
+
+**AC-30 is now met except on Windows.** A decompression bomb is refused from the central
+directory before anything is decompressed, and the refusal is recorded with the declared
+figures that caused it. The address-space cap on analyzer processes still needs
+`setrlimit`, which Windows does not provide; there the timeout is the bound.
+
+What v8 deliberately does not do:
+
+**Nothing is deobfuscated.** Base64 blobs, encoded PowerShell and packed macro text are
+extracted as they appear. Decoding them is a rule-driven activity that belongs with the
+rule pack in v9, and guessing at it here would produce plausible-looking text that nobody
+could check against the file.
+
+**Only ZIP archives are opened.** RAR, 7-Zip, gzip, bzip2 and xz are recognised and
+reported as containers this version does not open. That is a smaller claim than an empty
+entry list, and a truer one.
+
+**Nested archives are listed, not descended.** An archive inside an archive is recorded
+as one; opening it would need a recursion budget and a second set of limits, and there is
+no caller for that yet.
+
+**Macro recovery is best-effort and says when it fails.** VBA compressed containers are
+decompressed with an in-house implementation of the documented algorithm rather than a
+third-party toolkit, because the toolkits pull GUI and console dependencies this project
+has no use for. A module whose source cannot be recovered is recorded with the reason
+rather than omitted.
+
+**The OOXML XML parser refuses any part carrying a DTD.** Python's ElementTree expands
+internal entities, so declining entity-expansion attacks by policy is stronger than
+relying on a limit inside libexpat. No legitimate OOXML part has a DTD, so the refusal
+costs nothing.

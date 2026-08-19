@@ -1,6 +1,6 @@
 # Stage 2 — Static Triage: plan
 
-Status: v6 and v7 built and green; v8 to v10 proposed. Stage 1 (v0–v5) is complete.
+Status: v6, v7 and v8 built and green; v9 and v10 proposed. Stage 1 (v0–v5) is complete.
 
 This plan follows the method already established in `VERSIONS.md`: each version is a
 coherent block, work runs as a vertical slice through routes, services, domain and
@@ -325,6 +325,22 @@ is clean. This is the same "every version ends green" rule applied one level dow
 The corpus comes first because every later phase needs something to parse, and a corpus
 built by code rather than committed as binaries is one that can be regenerated, varied,
 and deliberately corrupted.
+
+### v8 phases
+
+| Phase | Name | What it proves | Status |
+|---|---|---|---|
+| 8.1 | Strings | ASCII and UTF-16LE runs extracted by streaming, with offsets, bounded in count and length | done |
+| 8.2 | Indicator candidates | URLs, addresses, hosts, registry and file paths recorded as candidates with the offset they came from | done |
+| 8.3 | PE resources | The resource tree summarised, and embedded files recognised by their magic bytes | done |
+| 8.4 | Archives | Entries listed under count, ratio and depth caps; a decompression bomb refused and recorded rather than expanded | done |
+| 8.5 | OLE and VBA | Compound-file streams listed, macro presence recorded, and macro source recovered as inert text | done |
+| 8.6 | OOXML documents | Parts, external relationships, remote templates and DDE fields, over the archive limits from 8.4 | done |
+| 8.7 | Wiring and acceptance | The new analyzers in the default registry, AC-34 to AC-36, AC-30 completed, docs | done |
+
+The order is deliberate: strings first because every later phase produces text that has
+to be treated the same way, and archives before documents because an OOXML file *is* a
+ZIP and inherits the caps proved in 8.4.
 
 Later versions are phased the same way, one phase per analyzer family, and are broken out
 when the version begins rather than now.

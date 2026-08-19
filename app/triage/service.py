@@ -30,9 +30,18 @@ from app.config import Settings
 from app.domain.models import Sample, StaticReport
 from app.logging import get_logger
 from app.storage.base import SampleStorage, StorageError
+from app.triage.analyzers.archive import ArchiveAnalyzer
 from app.triage.analyzers.elf import ElfStructureAnalyzer
+from app.triage.analyzers.indicators import IndicatorsAnalyzer
 from app.triage.analyzers.macho import MachOStructureAnalyzer
-from app.triage.analyzers.pe import PeStructureAnalyzer, PeSymbolsAnalyzer
+from app.triage.analyzers.ole import OleStructureAnalyzer
+from app.triage.analyzers.ooxml import OoxmlDocumentAnalyzer
+from app.triage.analyzers.pe import (
+    PeResourcesAnalyzer,
+    PeStructureAnalyzer,
+    PeSymbolsAnalyzer,
+)
+from app.triage.analyzers.strings import StringsAnalyzer
 from app.triage.analyzers.universal import DEFAULT_UNIVERSAL_ANALYZERS
 from app.triage.base import ANALYZER_VERSION, AnalyzerResult, TriageReport
 from app.triage.isolation import IsolationLimits, run_analyzers_isolated
@@ -57,15 +66,23 @@ def default_registry() -> AnalyzerRegistry:
 
     Universal analyzers come first, deliberately. They cannot be misled by a
     malformed structure, so a file whose format analyzer dies still has a
-    description - which is the case static triage exists for.
+    description - which is the case static triage exists for. Text extraction
+    is universal for the same reason: a file no parser will touch still has
+    readable content, and that content is then the only evidence there is.
     """
     return AnalyzerRegistry(
         [
             *DEFAULT_UNIVERSAL_ANALYZERS,
+            StringsAnalyzer(),
+            IndicatorsAnalyzer(),
             PeStructureAnalyzer(),
             PeSymbolsAnalyzer(),
+            PeResourcesAnalyzer(),
             ElfStructureAnalyzer(),
             MachOStructureAnalyzer(),
+            ArchiveAnalyzer(),
+            OleStructureAnalyzer(),
+            OoxmlDocumentAnalyzer(),
         ]
     )
 

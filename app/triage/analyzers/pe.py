@@ -27,13 +27,15 @@ fault only gets contained by it.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pefile
 
-from app.filetypes.base import FileType
+from app.filetypes.base import HEADER_SIZE, FileType
+from app.filetypes.registry import DetectorRegistry
 from app.triage.base import Findings
 from app.triage.structure import (
     ExecutableStructure,
@@ -377,3 +379,169 @@ def _imphash(image: pefile.PE) -> str | None:
     except Exception:  # pragma: no cover - pefile raising here is itself rare
         return None
     return digest or None
+
+
+#: Resource types with standard names. Anything else is reported by number.
+RESOURCE_TYPES = {
+    1: "RT_CURSOR",
+    2: "RT_BITMAP",
+    3: "RT_ICON",
+    4: "RT_MENU",
+    5: "RT_DIALOG",
+    6: "RT_STRING",
+    7: "RT_FONTDIR",
+    8: "RT_FONT",
+    9: "RT_ACCELERATOR",
+    10: "RT_RCDATA",
+    11: "RT_MESSAGETABLE",
+    12: "RT_GROUP_CURSOR",
+    14: "RT_GROUP_ICON",
+    16: "RT_VERSION",
+    17: "RT_DLGINCLUDE",
+    19: "RT_PLUGPLAY",
+    20: "RT_VXD",
+    21: "RT_ANICURSOR",
+    22: "RT_ANIICON",
+    23: "RT_HTML",
+    24: "RT_MANIFEST",
+}
+
+#: How many resources are described in full. Icon-heavy installers routinely
+#: carry hundreds, and the count survives the cap.
+DEFAULT_MAX_RESOURCES = 256
+
+#: How many leading bytes of a resource are read to recognise what it is. The
+#: same figure Stage 1 uses for the file itself, and for the same reason.
+_EMBEDDED_HEADER = HEADER_SIZE
+
+
+class PeResourcesAnalyzer:
+    """The resource tree, and what the resources turn out to contain.
+
+    Resources are where a PE keeps its icons and its version block, and where a
+    dropper keeps its payload. So every resource is described twice: what the
+    file says it is, and what its leading bytes say it is. Those two disagree
+    often in interesting samples, and the disagreement is recorded rather than
+    resolved in favour of either.
+
+    Recognition reuses the Stage 1 detector registry rather than a second table
+    of magic bytes. One place decides what ``MZ`` means, and it already has
+    tests.
+
+    No resource bytes are copied into the report. A report describes a sample;
+    carrying pieces of one would put executable content into the database, into
+    API responses, and eventually into somebody's browser.
+    """
+
+    name = "pe_resources"
+    applies_to: frozenset[FileType] | None = frozenset({FileType.PE})
+
+    def __init__(self, *, max_resources: int = DEFAULT_MAX_RESOURCES) -> None:
+        self._max_resources = max_resources
+        self._detectors = DetectorRegistry()
+
+    def analyze(self, path: Path) -> Findings:
+        """Walk the resource directory and describe what is in it."""
+        image = pefile.PE(str(path), fast_load=True)
+        try:
+            image.parse_data_directories(
+                directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]]
+            )
+            return self._describe(image, path)
+        finally:
+            image.close()
+
+    def _describe(self, image: pefile.PE, path: Path) -> Findings:
+        entries = list(self._walk(image, path))
+        caps_hit: list[str] = []
+
+        listed = entries
+        if len(entries) > self._max_resources:
+            caps_hit.append("max_resources")
+            listed = entries[: self._max_resources]
+
+        features: dict[str, Any] = {
+            "format": "pe",
+            "resource_directory_present": hasattr(image, "DIRECTORY_ENTRY_RESOURCE"),
+            "resource_count": len(entries),
+            "resources_listed": len(listed),
+            "resource_bytes_total": sum(entry["size_bytes"] for entry in entries),
+            "embedded_file_count": sum(
+                1 for entry in entries if entry["embedded_type"] != FileType.UNKNOWN.value
+            ),
+            "resources": listed,
+            "parser_warnings": [sanitise_name(warning) for warning in image.get_warnings()],
+        }
+        return Findings(features, caps_hit=tuple(caps_hit))
+
+    def _walk(self, image: pefile.PE, path: Path) -> Iterator[dict[str, Any]]:
+        """Descend type, name and language, yielding one record per resource."""
+        root = getattr(image, "DIRECTORY_ENTRY_RESOURCE", None)
+        if root is None:
+            return
+
+        for type_entry in root.entries:
+            type_name = _resource_type(type_entry)
+
+            for name_entry in getattr(type_entry.directory, "entries", []):
+                for language_entry in getattr(name_entry.directory, "entries", []):
+                    data = getattr(language_entry, "data", None)
+                    if data is None:  # pragma: no cover - malformed trees are rare
+                        continue
+                    yield self._resource(image, path, type_name, name_entry, language_entry)
+
+    def _resource(
+        self,
+        image: pefile.PE,
+        path: Path,
+        type_name: str,
+        name_entry: Any,
+        language_entry: Any,
+    ) -> dict[str, Any]:
+        """One resource, measured against the file and identified by its bytes."""
+        data = language_entry.data.struct
+        size = int(data.Size)
+        offset = image.get_offset_from_rva(int(data.OffsetToData)) if size else 0
+        measured = measure_range(path, offset=max(offset, 0), declared_size=max(size, 0))
+
+        return {
+            "type": type_name,
+            "id": _entry_id(name_entry),
+            "language": int(getattr(language_entry, "id", 0) or 0),
+            "offset": offset,
+            "size_bytes": size,
+            "actual_size": measured.actual_size,
+            "entropy": measured.entropy,
+            # What the bytes say, beside what the file said. Never instead of.
+            "embedded_type": self._identify(path, offset, measured.actual_size),
+        }
+
+    def _identify(self, path: Path, offset: int, size: int) -> str:
+        """Recognise a resource's contents from its leading bytes.
+
+        ``unknown`` is a real answer here, exactly as it is for a submission:
+        nothing recognised these bytes, which is different from nobody looking.
+        """
+        if size <= 0:
+            return FileType.UNKNOWN.value
+
+        with path.open("rb") as handle:
+            handle.seek(offset)
+            header = handle.read(min(_EMBEDDED_HEADER, size))
+
+        return self._detectors.detect(header).value
+
+
+def _resource_type(entry: Any) -> str:
+    """The resource type, named where a name exists and numbered where it does not."""
+    if getattr(entry, "name", None) is not None:
+        return sanitise_name(str(entry.name))
+    identifier = int(getattr(entry, "id", 0) or 0)
+    return RESOURCE_TYPES.get(identifier, str(identifier))
+
+
+def _entry_id(entry: Any) -> str:
+    """A resource's identifier, which may be a number or an attacker-chosen name."""
+    if getattr(entry, "name", None) is not None:
+        return sanitise_name(str(entry.name))
+    return str(int(getattr(entry, "id", 0) or 0))

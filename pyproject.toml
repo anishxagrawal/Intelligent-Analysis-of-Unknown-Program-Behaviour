@@ -26,6 +26,7 @@ dependencies = [
     # rather than a memory-safety fault in a native library.
     "pefile>=2024.8",
     "pyelftools>=0.31",
+    "olefile>=0.47",
 ]
 
 [project.optional-dependencies]
@@ -115,5 +116,5 @@ ignore_errors = true
 # derived from attacker-controlled bytes and are not trusted to be well-typed
 # either.
 [[tool.mypy.overrides]]
-module = ["pefile", "elftools.*"]
+module = ["pefile", "elftools.*", "olefile"]
 ignore_missing_imports = true

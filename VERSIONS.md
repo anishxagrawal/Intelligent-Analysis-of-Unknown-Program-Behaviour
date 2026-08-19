@@ -197,7 +197,7 @@ The plan, with the reasoning behind each version and the phases inside it, is
 |---|---|---|---|---|---|
 | **v6** | Triage Skeleton | Moderate | 2-3 days | Reports stored per sample and analyzer version, analyzers run in an isolated child process, worker triages, read API | done |
 | **v7** | Structure Analysis | **Hard** | 3-4 days | PE, ELF and Mach-O parsed: sections, entropy, imports, exports, imphash, overlay | done |
-| **v8** | Content Extraction | Moderate | 2-3 days | Strings, indicator candidates, resources, archives, OLE and OOXML under caps | pending |
+| **v8** | Content Extraction | Moderate | 2-3 days | Strings, indicator candidates, resources, archives, OLE and OOXML under caps | done |
 | **v9** | Packing and Reputation | Moderate-Hard | 3-4 days | Packing signals, rule pack, Authenticode, allowlist, offline-default reputation | pending |
 | **v10** | Feature Vector and Profile | Moderate | 2-3 days | Versioned static feature vector, triage signal, detonation profile, re-triage | pending |
 
@@ -249,6 +249,30 @@ recorded as a fact rather than resolved in favour of either.
 **Parser choice:** pefile and pyelftools, both pure Python, because this code is handed
 malformed input on purpose and an exception is a recorded failure while a memory-safety
 fault is only a contained one.
+
+### v8 — Content Extraction
+
+**Goal:** the readable content of a sample becomes searchable data without ever becoming
+executable behaviour.
+
+**Delivers**
+- `strings`: ASCII and UTF-16LE runs, streamed, each with the offset it came from
+- `indicators`: URL, address, host, email, registry and path candidates, defanged for
+  rendering and kept raw for matching against telemetry later
+- `pe_resources`: the resource tree, with embedded files recognised by magic bytes
+- `archive`: ZIP entries listed from the central directory, under entry-count, expansion
+  ratio and total-size limits; a bomb is refused before anything is decompressed
+- `ole_structure`: compound file streams, macro detection, and VBA source recovered by an
+  in-house implementation of the documented compression algorithm
+- `ooxml_document`: parts, macros, external relationships, remote templates and DDE fields
+
+**The rule this version establishes:** sample-derived text is data. It is never used as a
+path, never interpolated into a command, never executed, and never rendered as a live
+link. Stage 7 will hand this text to a language model, and the rule has to already be true
+by then rather than being added when it becomes urgent.
+
+**What it does not do:** no deobfuscation, no archive recursion, and no containers other
+than ZIP. Each is deferred with a reason rather than half-built.
 
 ---
 

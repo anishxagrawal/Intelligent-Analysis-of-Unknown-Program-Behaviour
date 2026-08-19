@@ -128,12 +128,24 @@ The worker claims queued jobs, leases them, marks them running, and runs static
 triage on the sample: it is decrypted into a working copy, analyzers run in a
 child process with a timeout, and what they found is stored as a report.
 
-What the analyzers report, as of v7: size, entropy and byte composition for any
-file at all; PE headers, sections, overlay, imports, exports and imphash; ELF
-sections, segments, interpreter and linked libraries; Mach-O load commands,
-segments and linked libraries. All of it descriptive — there is no verdict, no
-score and no classification anywhere in a triage report, because those need
-dynamic evidence that static analysis does not have.
+What the analyzers report, as of v8:
+
+- **any file** — size, entropy, byte composition, readable strings with their
+  offsets, and candidate indicators (URLs, addresses, hosts, registry keys,
+  paths) defanged for display
+- **PE** — headers, sections, overlay, imports, exports, imphash, and the
+  resource tree with embedded files recognised by their magic bytes
+- **ELF** — sections, segments, interpreter, linked libraries, symbols
+- **Mach-O** — load commands, segments, linked libraries
+- **archives** — entries, sizes and nested containers, under limits that refuse
+  a decompression bomb before anything is expanded
+- **documents** — compound file streams and VBA macro source, and OOXML parts,
+  external relationships, remote templates and DDE fields
+
+All of it descriptive. There is no verdict, no score and no classification
+anywhere in a triage report, because those need dynamic evidence that static
+analysis does not have. Text taken from a sample is data: it is never used as a
+path, never executed, and never rendered as a live link.
 
 It records no run outcome. All five outcomes describe what happened when a
 sample was executed, and static triage executes nothing — detonation is Stage 3,

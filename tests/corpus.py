@@ -44,6 +44,7 @@ FILE_ALIGNMENT = 0x200
 SECTION_ALIGNMENT = 0x1000
 
 EXPORT_DIRECTORY_INDEX = 0
+RESOURCE_DIRECTORY_INDEX = 2
 IMPORT_DIRECTORY_INDEX = 1
 DATA_DIRECTORY_COUNT = 16
 
@@ -78,6 +79,7 @@ class PeBuilder:
     _sections: list[_Section] = field(default_factory=list)
     _imports: dict[str, list[str]] = field(default_factory=dict)
     _exports: tuple[str, list[str]] | None = None
+    _resources: list[tuple[int, int, bytes]] = field(default_factory=list)
     _overlay: bytes = b""
 
     def with_section(
@@ -109,6 +111,16 @@ class PeBuilder:
         self._exports = (library_name, list(functions))
         return self
 
+    def with_resources(self, resources: list[tuple[int, int, bytes]]) -> PeBuilder:
+        """Add resources, each given as (type id, resource id, bytes).
+
+        A real three-level directory - type, name, language - because that shape
+        is what an analyzer has to walk, and a flattened fake would let a broken
+        walker pass.
+        """
+        self._resources = list(resources)
+        return self
+
     def with_overlay(self, data: bytes) -> PeBuilder:
         """Append bytes past the end of the last section."""
         self._overlay = data
@@ -121,6 +133,7 @@ class PeBuilder:
         lie_about_section_size: int | None = None,
         lie_about_section_count: int | None = None,
         lie_about_import_directory: int | None = None,
+        lie_about_resource_directory: int | None = None,
         lie_about_entry_point: int | None = None,
         lie_about_section_offset: int | None = None,
     ) -> bytes:
@@ -135,7 +148,11 @@ class PeBuilder:
             _Section(".data", b"harmless bytes\x00", SECTION_DATA),
         ]
 
-        generated = (1 if self._imports else 0) + (1 if self._exports else 0)
+        generated = (
+            (1 if self._imports else 0)
+            + (1 if self._exports else 0)
+            + (1 if self._resources else 0)
+        )
         headers_size = _align(
             DOS_HEADER_SIZE
             + len(PE_SIGNATURE)
@@ -145,9 +162,14 @@ class PeBuilder:
             FILE_ALIGNMENT,
         )
 
-        laid_out, import_directory, export_directory = self._lay_out(sections, headers_size)
+        laid_out, directories = self._lay_out(sections, headers_size)
+        import_directory = directories["import"]
+        export_directory = directories["export"]
+        resource_directory = directories["resource"]
         if lie_about_import_directory is not None:
             import_directory = (lie_about_import_directory, import_directory[1] or 20)
+        if lie_about_resource_directory is not None:
+            resource_directory = (lie_about_resource_directory, resource_directory[1] or 16)
 
         image_size = _align(
             laid_out[-1].virtual_address + max(laid_out[-1].virtual_size, 1), SECTION_ALIGNMENT
@@ -176,6 +198,7 @@ class PeBuilder:
             data_size=sum(entry.size for entry in laid_out if not entry.characteristics & 0x20),
             import_directory=import_directory,
             export_directory=export_directory,
+            resource_directory=resource_directory,
         )
         for index, entry in enumerate(laid_out):
             declared = entry.size
@@ -202,7 +225,7 @@ class PeBuilder:
 
     def _lay_out(
         self, sections: list[_Section], headers_size: int
-    ) -> tuple[list[_PlacedSection], tuple[int, int], tuple[int, int]]:
+    ) -> tuple[list[_PlacedSection], dict[str, tuple[int, int]]]:
         """Assign file offsets and RVAs, and build the import section if asked."""
         placed: list[_PlacedSection] = []
         offset = headers_size
@@ -225,21 +248,30 @@ class PeBuilder:
             offset += len(padded)
             rva += _align(max(len(section.data), 1), SECTION_ALIGNMENT)
 
-        import_directory = (0, 0)
-        export_directory = (0, 0)
+        directories: dict[str, tuple[int, int]] = {
+            "import": (0, 0),
+            "export": (0, 0),
+            "resource": (0, 0),
+        }
 
         if self._imports:
-            blob, import_directory = _import_blob(self._imports, rva)
+            blob, directories["import"] = _import_blob(self._imports, rva)
             placed.append(_placed(".rdata", blob, rva, offset))
             offset += placed[-1].size
             rva += _align(max(len(blob), 1), SECTION_ALIGNMENT)
 
         if self._exports:
             library, functions = self._exports
-            blob, export_directory = _export_blob(library, functions, rva)
+            blob, directories["export"] = _export_blob(library, functions, rva)
             placed.append(_placed(".edata", blob, rva, offset))
+            offset += placed[-1].size
+            rva += _align(max(len(blob), 1), SECTION_ALIGNMENT)
 
-        return placed, import_directory, export_directory
+        if self._resources:
+            blob, directories["resource"] = _resource_blob(self._resources, rva)
+            placed.append(_placed(".rsrc", blob, rva, offset))
+
+        return placed, directories
 
 
 @dataclass
@@ -300,6 +332,7 @@ def _optional_header(
     data_size: int,
     import_directory: tuple[int, int],
     export_directory: tuple[int, int] = (0, 0),
+    resource_directory: tuple[int, int] = (0, 0),
 ) -> bytes:
     header = struct.pack(
         "<HBBIIIII",
@@ -343,6 +376,7 @@ def _optional_header(
     directories = [(0, 0)] * DATA_DIRECTORY_COUNT
     directories[IMPORT_DIRECTORY_INDEX] = import_directory
     directories[EXPORT_DIRECTORY_INDEX] = export_directory
+    directories[RESOURCE_DIRECTORY_INDEX] = resource_directory
     for address, size in directories:
         header += struct.pack("<II", address, size)
 
@@ -488,6 +522,80 @@ def _export_blob(
         struct.pack_into("<H", blob, ordinals_rva + 2 * index, index)
 
     return bytes(blob), (base_rva, directory_size)
+
+
+def _resource_blob(
+    resources: list[tuple[int, int, bytes]], base_rva: int
+) -> tuple[bytes, tuple[int, int]]:
+    """Build a three-level resource directory: type, then name, then language.
+
+    Every resource here is given one name entry and one language entry, which is
+    the ordinary shape. The levels exist so a walker that only descends one of
+    them is caught by these fixtures rather than by a real sample.
+    """
+    directory_size = 16
+    entry_size = 8
+    data_entry_size = 16
+
+    by_type: dict[int, list[tuple[int, bytes]]] = {}
+    for type_id, resource_id, payload in resources:
+        by_type.setdefault(type_id, []).append((resource_id, payload))
+
+    # Layout: root directory, then one name directory per type, then one
+    # language directory per resource, then the data entries, then the bytes.
+    root_size = directory_size + entry_size * len(by_type)
+    name_size = sum(
+        directory_size + entry_size * len(entries) for entries in by_type.values()
+    )
+    language_size = sum(
+        (directory_size + entry_size) * len(entries) for entries in by_type.values()
+    )
+    data_entries_offset = root_size + name_size + language_size
+    payload_offset = data_entries_offset + data_entry_size * len(resources)
+
+    blob = bytearray(payload_offset)
+    payloads = bytearray()
+
+    name_cursor = root_size
+    language_cursor = root_size + name_size
+    data_cursor = data_entries_offset
+
+    struct.pack_into("<IIHHHH", blob, 0, 0, 0, 0, 0, 0, len(by_type))
+    root_entry = directory_size
+
+    for type_id, entries in by_type.items():
+        struct.pack_into("<II", blob, root_entry, type_id, 0x80000000 | name_cursor)
+        root_entry += entry_size
+
+        struct.pack_into("<IIHHHH", blob, name_cursor, 0, 0, 0, 0, 0, len(entries))
+        name_entry = name_cursor + directory_size
+        name_cursor += directory_size + entry_size * len(entries)
+
+        for resource_id, payload in entries:
+            struct.pack_into("<II", blob, name_entry, resource_id, 0x80000000 | language_cursor)
+            name_entry += entry_size
+
+            # One language directory holding one entry, pointing at the data.
+            struct.pack_into("<IIHHHH", blob, language_cursor, 0, 0, 0, 0, 0, 1)
+            struct.pack_into(
+                "<II", blob, language_cursor + directory_size, 0x0409, data_cursor
+            )
+            language_cursor += directory_size + entry_size
+
+            struct.pack_into(
+                "<IIII",
+                blob,
+                data_cursor,
+                base_rva + payload_offset + len(payloads),
+                len(payload),
+                0,  # code page
+                0,  # reserved
+            )
+            data_cursor += data_entry_size
+            payloads += payload
+
+    blob += payloads
+    return bytes(blob), (base_rva, len(blob))
 
 
 def minimal_pe() -> bytes:
@@ -1098,3 +1206,332 @@ def fat_macho() -> bytes:
     image += b"\x00" * (second_offset - len(image))
     image += second
     return bytes(image)
+
+
+# -- Compound file (OLE) constants -------------------------------------------
+
+OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+OLE_SECTOR_SIZE = 512
+OLE_DIRECTORY_ENTRY_SIZE = 128
+
+#: Every stream this builder writes is padded past the mini-stream cutoff, so
+#: the mini FAT is never needed. That removes an entire layer of the format from
+#: the fixtures without removing anything an analyzer reads: stream names,
+#: storage nesting and stream contents are all still real.
+OLE_MINI_CUTOFF = 4096
+
+_FREE_SECTOR = 0xFFFFFFFF
+_END_OF_CHAIN = 0xFFFFFFFE
+_FAT_SECTOR = 0xFFFFFFFD
+
+_ENTRY_EMPTY = 0
+_ENTRY_STORAGE = 1
+_ENTRY_STREAM = 2
+_ENTRY_ROOT = 5
+
+_NO_STREAM = 0xFFFFFFFF
+
+
+@dataclass
+class _OleEntry:
+    """One directory entry: the root, a storage, or a stream."""
+
+    name: str
+    kind: int
+    data: bytes = b""
+    child: int = _NO_STREAM
+    left: int = _NO_STREAM
+    right: int = _NO_STREAM
+    start_sector: int = _NO_STREAM
+    size: int = 0
+
+
+@dataclass
+class OleBuilder:
+    """Builds a small compound file that olefile reads.
+
+    Not a Word document: a container with the storages and streams a Word
+    document would have. That is the part an analyzer looks at, and building the
+    document body as well would add a great deal of fixture with nothing to
+    test.
+    """
+
+    _streams: list[tuple[list[str], bytes]] = field(default_factory=list)
+
+    def with_stream(self, path: str, data: bytes) -> OleBuilder:
+        """Add a stream at a slash-separated path, creating storages as needed."""
+        self._streams.append((path.split("/"), data))
+        return self
+
+    def with_macro(self, module: str, source: str) -> OleBuilder:
+        """Add a VBA project carrying one module, compressed as Office stores it."""
+        self.with_stream("VBA/_VBA_PROJECT", b"\x00" * 64)
+        self.with_stream("VBA/dir", compress_vba(b"module list"))
+        self.with_stream(f"VBA/{module}", compress_vba(source.encode()))
+        return self
+
+    def build(self, *, truncate_to: int | None = None) -> bytes:
+        """Assemble the file."""
+        entries: list[_OleEntry] = [
+            _OleEntry(name="Root Entry", kind=_ENTRY_ROOT)
+        ]
+        children: dict[int, list[int]] = {0: []}
+
+        for parts, data in self._streams:
+            parent = 0
+            for storage in parts[:-1]:
+                parent = self._storage(entries, children, parent, storage)
+
+            padded = data.ljust(OLE_MINI_CUTOFF, b"\x00")
+            entries.append(
+                _OleEntry(
+                    name=parts[-1],
+                    kind=_ENTRY_STREAM,
+                    data=padded,
+                    size=len(padded),
+                )
+            )
+            children[parent].append(len(entries) - 1)
+            children[len(entries) - 1] = []
+
+        for index, kids in children.items():
+            if kids:
+                entries[index].child = kids[0]
+                for position, kid in enumerate(kids[:-1]):
+                    entries[kid].right = kids[position + 1]
+
+        return _assemble_ole(entries, truncate_to=truncate_to)
+
+    def _storage(
+        self,
+        entries: list[_OleEntry],
+        children: dict[int, list[int]],
+        parent: int,
+        name: str,
+    ) -> int:
+        for index in children[parent]:
+            if entries[index].name == name and entries[index].kind == _ENTRY_STORAGE:
+                return index
+
+        entries.append(_OleEntry(name=name, kind=_ENTRY_STORAGE))
+        index = len(entries) - 1
+        children[parent].append(index)
+        children[index] = []
+        return index
+
+
+def _assemble_ole(entries: list[_OleEntry], *, truncate_to: int | None) -> bytes:
+    """Lay the entries out as sectors, and write the header, FAT and directory."""
+    sectors: list[bytes] = []
+
+    for entry in entries:
+        if entry.kind != _ENTRY_STREAM or not entry.data:
+            continue
+        entry.start_sector = len(sectors)
+        for offset in range(0, len(entry.data), OLE_SECTOR_SIZE):
+            block = entry.data[offset : offset + OLE_SECTOR_SIZE]
+            sectors.append(block.ljust(OLE_SECTOR_SIZE, b"\x00"))
+
+    directory_start = len(sectors)
+    directory = bytearray()
+    for entry in entries:
+        directory += _directory_entry(entry)
+    while len(directory) % OLE_SECTOR_SIZE:
+        directory += b"\x00" * OLE_DIRECTORY_ENTRY_SIZE
+    for offset in range(0, len(directory), OLE_SECTOR_SIZE):
+        sectors.append(bytes(directory[offset : offset + OLE_SECTOR_SIZE]))
+    directory_sectors = (len(directory) + OLE_SECTOR_SIZE - 1) // OLE_SECTOR_SIZE
+
+    # The FAT describes the whole file including itself, so its size depends on
+    # its own size. Two rounds settle it for any file this builder produces.
+    entries_per_sector = OLE_SECTOR_SIZE // 4
+    fat_count = 1
+    for _ in range(2):
+        fat_count = max(
+            1, -(-(len(sectors) + fat_count) // entries_per_sector)
+        )
+
+    first_fat_sector = len(sectors)
+    fat = [_FREE_SECTOR] * (entries_per_sector * fat_count)
+
+    # Stream chains: each stream's sectors run consecutively.
+    position = 0
+    for entry in entries:
+        if entry.kind != _ENTRY_STREAM or not entry.data:
+            continue
+        count = len(entry.data) // OLE_SECTOR_SIZE
+        for index in range(count):
+            fat[position + index] = position + index + 1
+        fat[position + count - 1] = _END_OF_CHAIN
+        position += count
+
+    for index in range(directory_sectors):
+        fat[directory_start + index] = (
+            directory_start + index + 1 if index + 1 < directory_sectors else _END_OF_CHAIN
+        )
+    for index in range(fat_count):
+        fat[first_fat_sector + index] = _FAT_SECTOR
+
+    packed = struct.pack(f"<{len(fat)}I", *fat)
+    for index in range(fat_count):
+        sectors.append(packed[index * OLE_SECTOR_SIZE : (index + 1) * OLE_SECTOR_SIZE])
+
+    header = bytearray(b"\x00" * OLE_SECTOR_SIZE)
+    header[0:8] = OLE_SIGNATURE
+    struct.pack_into("<HH", header, 24, 0x003E, 0x0003)  # minor and major version
+    struct.pack_into("<H", header, 28, 0xFFFE)  # little-endian marker
+    struct.pack_into("<HH", header, 30, 9, 6)  # sector shift, mini sector shift
+    struct.pack_into("<I", header, 44, fat_count)  # FAT sector count
+    struct.pack_into("<I", header, 48, directory_start)  # first directory sector
+    struct.pack_into("<I", header, 56, OLE_MINI_CUTOFF)
+    struct.pack_into("<I", header, 60, _END_OF_CHAIN)  # first mini FAT sector
+    struct.pack_into("<I", header, 64, 0)  # mini FAT sector count
+    struct.pack_into("<I", header, 68, _END_OF_CHAIN)  # first DIFAT sector
+    struct.pack_into("<I", header, 72, 0)  # DIFAT sector count
+    # The DIFAT in the header holds 109 entries, which is far more than any
+    # fixture needs; anything beyond that would require DIFAT sectors, and a
+    # builder that needed them would be describing a file too large to be a
+    # fixture.
+    assert fat_count <= 109, "fixture is too large for the header DIFAT"
+    for index in range(109):
+        value = first_fat_sector + index if index < fat_count else _FREE_SECTOR
+        struct.pack_into("<I", header, 76 + index * 4, value)
+
+    image = bytearray(header)
+    for sector in sectors:
+        image += sector
+
+    if truncate_to is not None:
+        return bytes(image[:truncate_to])
+    return bytes(image)
+
+
+def _directory_entry(entry: _OleEntry) -> bytes:
+    """One 128-byte directory entry, with its UTF-16 name."""
+    name = entry.name.encode("utf-16-le") + b"\x00\x00"
+    raw = bytearray(b"\x00" * OLE_DIRECTORY_ENTRY_SIZE)
+    raw[0 : len(name)] = name
+    struct.pack_into("<H", raw, 64, len(name))
+    raw[66] = entry.kind
+    raw[67] = 1  # colour: black
+    struct.pack_into("<III", raw, 68, entry.left, entry.right, entry.child)
+    struct.pack_into("<I", raw, 116, entry.start_sector if entry.start_sector != _NO_STREAM else 0)
+    struct.pack_into("<Q", raw, 120, entry.size)
+    return bytes(raw)
+
+
+def compress_vba(data: bytes) -> bytes:
+    """Compress bytes the way Office stores VBA source, per MS-OVBA.
+
+    Only the uncompressed-chunk form is produced: a signature byte, then chunks
+    of at most 4096 bytes each carrying a header that says "stored as-is". Real
+    Office files use the compressed form too, and an analyzer has to read both -
+    but a fixture only has to produce something real code accepts, and this is
+    the form whose correctness can be checked by eye.
+    """
+    out = bytearray(b"\x01")
+    for offset in range(0, max(len(data), 1), 4096):
+        chunk = data[offset : offset + 4096]
+        # Header: size minus one in the low twelve bits, 0b011 in the top three
+        # for an uncompressed chunk.
+        header = (len(chunk) - 1) | 0x3000
+        out += struct.pack("<H", header) + chunk
+    return bytes(out)
+
+
+def minimal_ole() -> bytes:
+    """A compound file with one ordinary stream and no macros."""
+    return OleBuilder().with_stream("WordDocument", b"document body here").build()
+
+
+def macro_ole(source: str = 'Sub AutoOpen()\n    MsgBox "hello"\nEnd Sub') -> bytes:
+    """A compound file carrying one VBA module."""
+    return OleBuilder().with_stream("WordDocument", b"body").with_macro("Module1", source).build()
+
+
+# -- OOXML documents ---------------------------------------------------------
+
+CONTENT_TYPES = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="xml" ContentType="application/xml"/>'
+    "</Types>"
+)
+
+RELATIONSHIPS_NAMESPACE = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+@dataclass
+class OoxmlBuilder:
+    """Builds a small Office Open XML document: a ZIP of XML parts.
+
+    Only the parts an analyzer reads are produced. A document that Word would
+    actually open needs a great deal more, none of which is examined by static
+    triage, and none of which would make these fixtures prove anything further.
+    """
+
+    #: Directory prefix that decides how the document reads: ``word``, ``xl``,
+    #: ``ppt``, or ``None`` for a package that follows no convention.
+    kind: str | None = "word"
+    _parts: dict[str, bytes] = field(default_factory=dict)
+    _relationships: dict[str, list[tuple[str, str, bool]]] = field(default_factory=dict)
+
+    def with_part(self, name: str, text: str) -> OoxmlBuilder:
+        """Add one XML part."""
+        self._parts[name] = text.encode()
+        return self
+
+    def with_binary_part(self, name: str, data: bytes) -> OoxmlBuilder:
+        """Add one part that is not XML - a VBA project, or an embedded object."""
+        self._parts[name] = data
+        return self
+
+    def with_relationship(
+        self, part: str, *, type_: str, target: str, external: bool
+    ) -> OoxmlBuilder:
+        """Add a relationship to the named ``.rels`` part."""
+        self._relationships.setdefault(part, []).append((type_, target, external))
+        return self
+
+    def build(self) -> bytes:
+        import io
+        import zipfile
+
+        parts: dict[str, bytes] = {"[Content_Types].xml": CONTENT_TYPES.encode()}
+
+        if self.kind is not None and not self._parts and not self._relationships:
+            parts[f"{self.kind}/document.xml"] = (
+                b'<w:document xmlns:w="x"><w:body/></w:document>'
+            )
+        elif self.kind is not None:
+            parts.setdefault(
+                f"{self.kind}/document.xml",
+                b'<w:document xmlns:w="x"><w:body/></w:document>',
+            )
+
+        parts["_rels/.rels"] = (
+            f'<Relationships xmlns="{RELATIONSHIPS_NAMESPACE}"></Relationships>'
+        ).encode()
+
+        for name, entries in self._relationships.items():
+            body = "".join(
+                f'<Relationship Id="rId{index}" Type="{type_}" Target="{target}"'
+                + (' TargetMode="External"/>' if external else "/>")
+                for index, (type_, target, external) in enumerate(entries, start=1)
+            )
+            parts[name] = (
+                f'<Relationships xmlns="{RELATIONSHIPS_NAMESPACE}">{body}</Relationships>'
+            ).encode()
+
+        parts.update(self._parts)
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, payload in parts.items():
+                archive.writestr(name, payload)
+        return buffer.getvalue()
+
+
+def minimal_docx() -> bytes:
+    """A small Word document with no macros, no fields and no external links."""
+    return OoxmlBuilder().build()
