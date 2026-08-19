@@ -1,4 +1,4 @@
-# Acceptance Criteria — Stage 1
+# Acceptance Criteria — Stages 1 and 2
 
 Each criterion is one numbered requirement with one test. A version is finished when its criteria are green and nothing earlier has regressed.
 
@@ -248,3 +248,68 @@ either wrote.
 
 **Cancellation has no endpoint.** `cancelled` is reachable from the domain and
 from the reaper, but no route exposes it. Operator interaction is Stage 8.
+
+
+---
+
+# Stage 2 — Static Triage
+
+The plan these criteria come from is `docs/plans/stage-2-static-triage.md`. Numbering
+continues from AC-25; criteria belonging to later versions of Stage 2 are listed there
+and are added here as each version delivers them.
+
+## v6 — Triage Skeleton
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-26 | Triage produces a stored report keyed by sample and analyzer version | `tests/acceptance/test_v6_criteria.py` | done |
+| AC-27 | Resubmitting identical bytes reuses the existing report rather than re-analysing | `tests/acceptance/test_v6_criteria.py` | done |
+| AC-28 | A parser that hangs is killed at the timeout and recorded as failed | `tests/acceptance/test_v6_criteria.py` | done |
+| AC-29 | A parser that crashes does not stop the worker or fail the job | `tests/acceptance/test_v6_criteria.py` | done |
+| AC-30 | Analyzer resource use is bounded; an unbounded allocation is stopped and recorded | `tests/acceptance/test_v6_criteria.py` | partial |
+| AC-31 | Every cap hit is recorded on the report rather than silently truncating | `tests/acceptance/test_v6_criteria.py` | done |
+| AC-41 | No Stage 2 output contains verdict vocabulary | `tests/acceptance/test_v6_criteria.py` | done, as far as v6 produces output |
+| AC-44 | Triage never transitions a job to `finished` and never sets a `RunOutcome` | `tests/acceptance/test_v6_criteria.py` | done |
+
+### What "v6 complete" means
+
+Static triage runs end to end: a worker claims a job, the sample is decrypted into a
+working copy named after its digest, analyzers run in a child process, and what they
+found is stored as a report that an authorised caller can read over HTTP. 448 tests
+green, coverage 96% against the 90% gate, ruff clean, mypy strict clean.
+
+It does **not** mean Stage 2 is complete. Specifically:
+
+**Nothing parses a format yet.** v6 ships two analyzers, and both of them count bytes:
+whole-file statistics and windowed entropy. PE, ELF and Mach-O parsing is v7, content
+extraction is v8, packing and reputation are v9. What v6 delivers is the machinery
+those analyzers plug into, proved by analyzers simple enough that a failure means the
+machinery is wrong.
+
+**AC-30 is partial, and the gap is a platform one.** The timeout binds everywhere. The
+address-space cap uses `setrlimit`, which Windows does not provide, so an analyzer on
+Windows is bounded in time and not in memory; `memory_cap_supported()` reports which
+applies rather than implying a cap that is not there. Capping memory on Windows needs a
+Job Object, and that work is not in this version. Decompression bombs are also part of
+AC-30 and belong to v8, because nothing in v6 decompresses anything.
+
+**Process isolation is not a security boundary.** Analyzers run in a child process with
+a timeout and, where supported, a memory cap. That child runs as the worker's user with
+the worker's filesystem and network access. It contains parser *accidents*, which is
+what malformed-input faults are; it does not contain deliberate code execution. The real
+boundary is a virtual machine and it arrives in Stage 4.
+
+**The working copy is plaintext on disk.** Samples are stored encrypted, and an analyzer
+needs bytes, so triage writes a decrypted copy into the configured workspace and removes
+it as soon as the analysis finishes. It is named after the digest and never after the
+submitted filename. While it exists it is a plaintext sample on the worker's disk.
+
+**Triage reads the whole sample into memory before writing the working copy.** This is
+the `SampleStorage.get` limitation recorded at the end of the Stage 1 notes, now with a
+second caller. A streaming read on the storage protocol is what fixes it, for downloads
+and for this at once.
+
+**A report is per sample, so a job with no report is ambiguous by design.** `GET
+/jobs/{id}/triage` answers 404 both for a job whose sample has not been analysed and for
+one claimed by a worker with triage switched off. The report says which analyzer version
+produced it, and nothing claims analysis happened when it did not.

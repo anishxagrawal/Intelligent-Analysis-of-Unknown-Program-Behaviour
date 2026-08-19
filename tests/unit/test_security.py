@@ -54,17 +54,34 @@ def test_matching_accepts_the_right_key_and_rejects_the_rest() -> None:
 # -- Scopes ----------------------------------------------------------------
 
 
-def test_the_three_scopes_are_the_ones_documented() -> None:
+def test_the_scopes_are_the_ones_documented() -> None:
+    """The list grows with the system, and the test grows with it deliberately.
+
+    An assertion on the exact set is what makes adding a scope a decision rather
+    than an accident: a new permission cannot appear without someone saying so
+    here.
+    """
     assert {scope.value for scope in Scope} == {
         "submissions:write",
         "jobs:read",
         "samples:download",
+        "triage:read",
     }
 
 
 def test_downloading_is_its_own_scope() -> None:
     """Reading that a job finished is unremarkable; pulling the bytes is not."""
-    assert Scope.SAMPLES_DOWNLOAD not in {Scope.JOBS_READ, Scope.SUBMISSIONS_WRITE}
+    assert Scope.SAMPLES_DOWNLOAD not in {
+        Scope.JOBS_READ,
+        Scope.SUBMISSIONS_WRITE,
+        Scope.TRIAGE_READ,
+    }
+
+
+def test_reading_triage_does_not_imply_the_bytes() -> None:
+    """A report describes a file; it is not one. Stage 2 relies on the split."""
+    assert Scope.TRIAGE_READ is not Scope.SAMPLES_DOWNLOAD
+    assert parse_scopes(["triage:read"]) == {Scope.TRIAGE_READ}
 
 
 def test_unknown_scopes_grant_nothing() -> None:

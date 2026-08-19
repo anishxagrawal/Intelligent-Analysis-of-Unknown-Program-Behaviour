@@ -124,10 +124,25 @@ A worker, in a second terminal:
 python -m worker
 ```
 
-The worker claims queued jobs, leases them, and marks them running. It performs
-no analysis and records no run outcome — that belongs to Stage 2, which does not
-exist yet. A job left running is recovered when its lease expires, which is the
-correct treatment of work that was accepted and never done.
+The worker claims queued jobs, leases them, marks them running, and runs static
+triage on the sample: it is decrypted into a working copy, analyzers run in a
+child process with a timeout, and what they found is stored as a report.
+
+It records no run outcome. All five outcomes describe what happened when a
+sample was executed, and static triage executes nothing — detonation is Stage 3,
+which does not exist yet. A job left running is recovered when its lease
+expires, which is the correct treatment of work that was accepted and never
+done.
+
+Triage failing never fails a job. Analyzer failures are recorded inside the
+report, and a sample no analyzer can read is still a sample worth detonating
+later. Set `UPA_TRIAGE_ENABLED=false` to turn triage off entirely.
+
+Read what triage found:
+
+```bash
+curl -H "X-API-Key: $KEY" http://localhost:8000/api/v1/jobs/$JOB_ID/triage
+```
 
 ### API keys
 
@@ -140,6 +155,7 @@ than a 401 — the caller is known, just not allowed.
 | `submissions:write` | Submit files |
 | `jobs:read` | Read job and sample records |
 | `samples:download` | Retrieve stored sample bytes |
+| `triage:read` | Read static triage reports |
 
 Issue one:
 
@@ -225,6 +241,10 @@ Every setting is read from the environment using the `UPA_` prefix, with default
 | `UPA_JOB_MAX_ATTEMPTS` | `3` | Hand-outs before a job is cancelled |
 | `UPA_REAPER_INTERVAL_SECONDS` | `30` | How often lapsed leases are swept |
 | `UPA_WORKER_POLL_SECONDS` | `2` | Worker wait when the queue is empty |
+| `UPA_TRIAGE_ENABLED` | `true` | Run static triage when a worker claims a job |
+| `UPA_TRIAGE_WORKSPACE` | `var/triage` | Where decrypted working copies live during analysis |
+| `UPA_TRIAGE_TIMEOUT_SECONDS` | `30` | Per-analyzer deadline before its process is killed |
+| `UPA_TRIAGE_MEMORY_BYTES` | `536870912` | Address-space cap per analyzer, where the platform supports it |
 | `UPA_RATE_LIMIT_PER_MINUTE` | `120` | Requests per API key per minute |
 | `UPA_RATE_LIMIT_BURST` | _rate_ | Largest burst a key may spend at once |
 | `UPA_BOOTSTRAP_API_KEY` | _unset_ | Development key created at startup. Refused in production |
@@ -248,6 +268,7 @@ app/
   queue/          job queue backends
   filetypes/      magic-byte format detection
   security/       API keys, rate limiting, audit trail
+  triage/         static analysis: analyzers, isolation, reports
   services/       submission and job orchestration
   db/             engine and session management
 worker/           job consumers

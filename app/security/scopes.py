@@ -27,6 +27,12 @@ class Scope(StrEnum):
     JOBS_READ = "jobs:read"
     SAMPLES_DOWNLOAD = "samples:download"
 
+    #: Reading what static triage found. Separate from ``samples:download``
+    #: because a report is text *about* a file rather than the file: a dashboard
+    #: can be allowed to show what an analyzer observed without ever being
+    #: allowed to fetch the bytes it observed it in.
+    TRIAGE_READ = "triage:read"
+
 
 ALL_SCOPES: frozenset[Scope] = frozenset(Scope)
 

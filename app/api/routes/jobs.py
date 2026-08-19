@@ -12,11 +12,12 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_session
-from app.api.errors import JobNotFoundError
+from app.api.errors import JobNotFoundError, TriageReportNotFoundError
 from app.domain.models import Job
-from app.domain.schemas import JobRead
+from app.domain.schemas import JobRead, TriageReportRead
 from app.security.auth import Caller, require_scope
 from app.security.scopes import Scope
+from app.triage.store import latest_report
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -32,3 +33,31 @@ async def read_job(
     if job is None:
         raise JobNotFoundError(f"No job with id {job_id}.")
     return JobRead.from_job(job)
+
+
+@router.get(
+    "/{job_id}/triage",
+    response_model=TriageReportRead,
+    summary="Fetch what static triage observed about this job's sample",
+)
+async def read_job_triage(
+    job_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+    caller: Caller = Depends(require_scope(Scope.TRIAGE_READ)),
+) -> TriageReportRead:
+    """Return the triage report for the sample this job refers to.
+
+    The report belongs to the sample rather than to the job - the analysis is a
+    property of the bytes - so two jobs for identical files answer here with the
+    same report. That is the intent, not a coincidence.
+    """
+    job = await session.get(Job, job_id)
+    if job is None:
+        raise JobNotFoundError(f"No job with id {job_id}.")
+
+    report = await latest_report(session, job.sample_sha256)
+    if report is None:
+        raise TriageReportNotFoundError(
+            f"The sample for job {job_id} has not been triaged at the current analyzer version."
+        )
+    return TriageReportRead.from_report(report)

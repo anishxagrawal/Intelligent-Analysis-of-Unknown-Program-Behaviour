@@ -1,6 +1,6 @@
 """Entry point: ``python -m worker``.
 
-Runs one stub worker against the configured database. Ctrl-C stops it, and the
+Runs one worker against the configured database. Ctrl-C stops it, and the
 job it was holding returns to the queue when its lease expires.
 """
 

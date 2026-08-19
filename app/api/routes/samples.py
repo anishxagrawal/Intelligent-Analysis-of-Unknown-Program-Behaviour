@@ -6,14 +6,15 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_audit_log, get_session, get_storage
-from app.api.errors import AppError
-from app.domain.schemas import SampleRead
+from app.api.errors import AppError, TriageReportNotFoundError
+from app.domain.schemas import SampleRead, TriageReportRead
 from app.security import audit as events
 from app.security.audit import AuditLog
 from app.security.auth import Caller, require_scope
 from app.security.scopes import Scope
 from app.services.intake import find_sample
 from app.storage.base import SampleNotFoundError, SampleStorage
+from app.triage.store import latest_report
 
 router = APIRouter(prefix="/samples", tags=["samples"])
 
@@ -114,3 +115,35 @@ async def download_sample(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get(
+    "/{sha256}/triage",
+    response_model=TriageReportRead,
+    summary="Fetch what static triage observed about one sample",
+)
+async def read_sample_triage(
+    sha256: str,
+    session: AsyncSession = Depends(get_session),
+    caller: Caller = Depends(require_scope(Scope.TRIAGE_READ)),
+) -> TriageReportRead:
+    """Return the current triage report for a content hash.
+
+    The current one: re-analysis keeps its predecessors, and a caller asking for
+    "the" report means the newest at the analyzer version in force.
+
+    Not gated on ``samples:download``. A report describes a file rather than
+    being one, so reading it is a different level of danger and travels on a
+    different credential.
+    """
+    digest = sha256.lower()
+    sample = await find_sample(session, digest)
+    if sample is None:
+        raise SampleRecordNotFoundError(f"No sample stored with sha256 {sha256}.")
+
+    report = await latest_report(session, digest)
+    if report is None:
+        raise TriageReportNotFoundError(
+            f"Sample {digest} has not been triaged at the current analyzer version."
+        )
+    return TriageReportRead.from_report(report)

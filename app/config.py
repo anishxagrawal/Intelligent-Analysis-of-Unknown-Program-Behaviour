@@ -116,6 +116,41 @@ class Settings(BaseSettings):
         ),
     )
 
+    # -- Static triage (Stage 2) ------------------------------------------
+    triage_enabled: bool = Field(
+        default=True,
+        description=(
+            "Run static triage when a worker picks up a job. Off is a valid "
+            "operational choice - a failing analyzer can be disabled without a "
+            "deployment - and triage forming no part of the job's outcome is "
+            "what makes that safe."
+        ),
+    )
+    triage_workspace: Path = Field(
+        default=Path("var/triage"),
+        description=(
+            "Directory holding decrypted working copies while analyzers read them. "
+            "Each copy is removed as soon as its analysis finishes."
+        ),
+    )
+    triage_timeout_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        description=(
+            "How long one analyzer may run before its process is killed and the "
+            "failure recorded. The only bound that applies on every platform."
+        ),
+    )
+    triage_memory_bytes: int = Field(
+        default=512 * _MEGABYTE,
+        gt=0,
+        description=(
+            "Address-space limit for an analyzer process. Enforced where the "
+            "platform provides setrlimit; Windows has no equivalent and relies "
+            "on the timeout instead."
+        ),
+    )
+
     # -- Access control ---------------------------------------------------
     rate_limit_per_minute: int = Field(
         default=120,

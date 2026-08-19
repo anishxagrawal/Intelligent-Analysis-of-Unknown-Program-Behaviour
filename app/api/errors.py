@@ -44,6 +44,19 @@ class JobNotFoundError(AppError):
     code = "job-not-found"
 
 
+class TriageReportNotFoundError(AppError):
+    """The sample exists, and nothing has analysed it yet.
+
+    Distinct from a missing sample, and the distinction is the point: one means
+    "we do not hold this file", the other means "we hold it and have not looked
+    at it". A caller polling for a report needs to tell those apart.
+    """
+
+    status_code = status.HTTP_404_NOT_FOUND
+    title = "Triage Report Not Found"
+    code = "triage-report-not-found"
+
+
 def problem_response(
     *,
     status_code: int,

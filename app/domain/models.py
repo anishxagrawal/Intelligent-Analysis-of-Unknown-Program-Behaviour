@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import (
     ARRAY,
@@ -26,12 +27,14 @@ from sqlalchemy import (
     Text,
     Uuid,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.domain.enums import JobStatus, RunOutcome
 from app.domain.lifecycle import validate_transition
 from app.filetypes.base import FileType
+from app.triage.base import TriageStatus
 from app.version import APP_VERSION, CONFIG_VERSION, SCHEMA_VERSION
 
 SHA256_LENGTH = 64
@@ -54,6 +57,11 @@ RUN_OUTCOME_ENUM = Enum(
 FILE_TYPE_ENUM = Enum(
     FileType,
     name="file_type",
+    values_callable=lambda enum: [member.value for member in enum],
+)
+TRIAGE_STATUS_ENUM = Enum(
+    TriageStatus,
+    name="triage_status",
     values_callable=lambda enum: [member.value for member in enum],
 )
 
@@ -344,3 +352,78 @@ class AuditEvent(Base):
 
     def __repr__(self) -> str:
         return f"<AuditEvent {self.event} {self.outcome} at {self.occurred_at}>"
+
+
+class StaticReport(Base):
+    """What static triage found out about one sample, at one analyzer version.
+
+    Keyed by content and analyzer version rather than by job, because the
+    analysis is a property of the bytes. Submitting the same file again reuses
+    this row instead of repeating the work - the same argument that made storage
+    content-addressed in v2 - and "re-analyse everything examined before version
+    X" stays a query rather than an excavation.
+
+    Nothing updates a row here. Re-triage inserts another one and the earlier
+    report survives, so a result explained months later can be traced to exactly
+    what the analyzer said at the time.
+
+    Note what is absent: no verdict, no score, no ``is_malicious``. This table
+    records what was observed. Judging it needs dynamic evidence that static
+    triage does not have, and belongs to Stage 6.
+    """
+
+    __tablename__ = "static_reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+
+    sample_sha256: Mapped[str] = mapped_column(
+        String(SHA256_LENGTH),
+        ForeignKey("samples.sha256", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+
+    #: Which build of the analysis produced this. Part of the lookup key, so a
+    #: report written by an older analyzer is never silently reused by a newer
+    #: one - otherwise a fixed analyzer would never reach anything already in
+    #: the corpus.
+    analyzer_version: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+
+    status: Mapped[TriageStatus] = mapped_column(TRIAGE_STATUS_ENUM, nullable=False, index=True)
+
+    #: Features namespaced by analyzer name. JSONB rather than typed columns
+    #: because the shape grows with every version of Stage 2; the columns beside
+    #: it carry what is actually queried.
+    features: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+    #: One entry per analyzer: name, status, reason, duration and caps hit. This
+    #: is what keeps "the analyzer broke", "the analyzer declined" and "the
+    #: analyzer was never configured" three distinguishable statements.
+    results: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+
+    #: Denormalised out of ``results`` so the two questions asked most often -
+    #: what broke, and what was truncated - are indexable rather than a JSON
+    #: traversal.
+    failed_analyzers: Mapped[list[str]] = mapped_column(
+        ARRAY(String(64)), nullable=False, default=list
+    )
+    caps_hit: Mapped[list[str]] = mapped_column(ARRAY(String(128)), nullable=False, default=list)
+
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False, index=True
+    )
+
+    #: The application version in force when the analysis ran. The analyzer
+    #: version says what the analysis was; this says what the surrounding system
+    #: was, and the two move independently.
+    app_version: Mapped[str] = mapped_column(String(32), default=APP_VERSION, nullable=False)
+
+    sample: Mapped[Sample] = relationship(lazy="joined")
+
+    def __repr__(self) -> str:
+        return (
+            f"<StaticReport sample={self.sample_sha256[:12]}... "
+            f"analyzer={self.analyzer_version} status={self.status.value}>"
+        )

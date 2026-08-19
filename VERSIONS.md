@@ -53,7 +53,7 @@ Two rules hold throughout:
 
 Roughly 11–15 days at a steady pace.
 
-**Stage 1 is complete.** Every criterion in `ACCEPTANCE.md` is green: 332 tests,
+**Stage 1 is complete, and Stage 2 is under way** - see the Stage 2 summary below. Every criterion in `ACCEPTANCE.md` is green: 332 tests,
 95% coverage against a 90% gate, ruff clean, mypy strict clean. What "complete"
 does and does not mean — including the unverified Docker artifacts and the
 per-process rate limiter — is written out in full at the end of `ACCEPTANCE.md`.
@@ -185,6 +185,46 @@ Postgres makes this easier than originally planned. The roadmap once called for 
 **Acceptance:** AC-08, AC-09, AC-17, AC-18, AC-20, AC-23, AC-24, AC-25.
 
 **What "Stage 1 complete" means:** the Stage 1 functional and security requirements are implemented and verified. It does **not** mean production ready. The Docker artifacts ship marked **unverified**, because Docker is not installed on the development machine and they have been checked by inspection only.
+
+---
+
+## Stage 2 — version summary
+
+The plan, with the reasoning behind each version and the phases inside it, is
+`docs/plans/stage-2-static-triage.md`.
+
+| Version | Name | Difficulty | Estimate | What exists at the end | Status |
+|---|---|---|---|---|---|
+| **v6** | Triage Skeleton | Moderate | 2-3 days | Reports stored per sample and analyzer version, analyzers run in an isolated child process, worker triages, read API | done |
+| **v7** | Structure Analysis | **Hard** | 3-4 days | PE, ELF and Mach-O parsed: sections, entropy, imports, exports, imphash, overlay | pending |
+| **v8** | Content Extraction | Moderate | 2-3 days | Strings, indicator candidates, resources, archives, OLE and OOXML under caps | pending |
+| **v9** | Packing and Reputation | Moderate-Hard | 3-4 days | Packing signals, rule pack, Authenticode, allowlist, offline-default reputation | pending |
+| **v10** | Feature Vector and Profile | Moderate | 2-3 days | Versioned static feature vector, triage signal, detonation profile, re-triage | pending |
+
+### v6 — Triage Skeleton
+
+**Goal:** one end-to-end static analysis path that produces a stored, readable report,
+with no format-specific parsing in it at all. The v1 lesson applied again: prove the
+plumbing before the substance, so a failure has one possible cause rather than two.
+
+**Delivers**
+- `StaticReport`, keyed by sample digest and analyzer version, never updated in place
+- `Analyzer` protocol and a registry that selects by `FileType`; universal analyzers
+  run on everything, including `unknown`
+- Two universal analyzers - whole-file byte profile and windowed entropy - both streaming
+- An isolation harness: analyzers run in a child process with a timeout and, where the
+  platform allows it, an address-space cap. Hangs and crashes become recorded failures
+- `TriageService`: reuse an existing report, or decrypt to a working copy, analyse, store,
+  and delete the copy
+- Worker step, with triage failure deliberately not failing the job
+- `triage:read` scope, `GET /samples/{sha256}/triage`, `GET /jobs/{id}/triage`
+- Migration `0004`, and the v6 acceptance criteria in `ACCEPTANCE.md`
+
+**The boundary v6 establishes:** Stage 2 describes and does not judge. There is no
+verdict field, no score, and no `clean` or `malicious` anywhere in what it produces, and
+a test asserts as much. Triage also never finishes a job and never records a
+`RunOutcome`, because every one of the five describes an execution and static triage
+executes nothing.
 
 ---
 

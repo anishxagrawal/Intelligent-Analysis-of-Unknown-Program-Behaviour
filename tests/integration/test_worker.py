@@ -1,10 +1,15 @@
-"""The stub worker against a real database.
+"""The worker's queue behaviour against a real database.
 
 Two things are being checked. The obvious one is that claim and start work from
 outside the API. The less obvious one - and the reason several of these tests
-exist - is that the worker refuses to invent a result. A stub that quietly
+exist - is that the worker refuses to invent a result. A worker that quietly
 recorded ``completed`` would make every test downstream of it green and every
 one of them meaningless.
+
+Triage is left out here on purpose: these tests are about the lifecycle, and
+they are constructed without a triage service so that the lifecycle is what they
+prove. What the worker does with the sample is tested in
+``test_worker_triage.py``.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ from app.domain.enums import JobStatus
 from app.domain.models import Job, Sample
 from app.queue.database import DatabaseJobQueue
 from app.queue.reaper import Reaper
-from worker.runner import StubWorker, default_worker_id
+from worker.runner import TriageWorker, default_worker_id
 
 pytestmark = pytest.mark.integration
 
@@ -52,7 +57,7 @@ def test_worker_ids_identify_a_process() -> None:
 async def test_an_empty_queue_yields_nothing(
     session: AsyncSession,
 ) -> None:
-    worker = StubWorker(DatabaseJobQueue(session))
+    worker = TriageWorker(DatabaseJobQueue(session))
 
     assert await worker.process_one() is None
 
@@ -61,7 +66,7 @@ async def test_the_worker_claims_and_starts(
     session: AsyncSession, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
     job_id = await _add_job(sessionmaker)
-    worker = StubWorker(DatabaseJobQueue(session), worker_id="worker-1")
+    worker = TriageWorker(DatabaseJobQueue(session), worker_id="worker-1")
 
     lease = await worker.process_one()
 
@@ -77,9 +82,13 @@ async def test_the_worker_claims_and_starts(
 async def test_the_worker_records_no_outcome(
     session: AsyncSession, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Nothing was run, so there is nothing honest to record. Stage 2's job."""
+    """Nothing was executed, so there is nothing honest to record.
+
+    Static triage describes the sample; it does not run it, so none of the five
+    run outcomes is true of what happened here.
+    """
     job_id = await _add_job(sessionmaker)
-    await StubWorker(DatabaseJobQueue(session), worker_id="worker-1").process_one()
+    await TriageWorker(DatabaseJobQueue(session), worker_id="worker-1").process_one()
 
     job = await _read(sessionmaker, job_id)
 
@@ -92,12 +101,12 @@ async def test_work_nobody_finishes_comes_back(
 ) -> None:
     """The handoff is safe because it is leased, not given away.
 
-    The worker leaves the job running and waits for a Stage 2 that does not
+    The worker leaves the job running and waits for a Stage 3 that does not
     exist. The lease lapses, the reaper takes the job back, and nothing is lost
     - which is the correct treatment of work that was accepted and never done.
     """
     job_id = await _add_job(sessionmaker)
-    worker = StubWorker(DatabaseJobQueue(session), worker_id="worker-1", lease_seconds=-1)
+    worker = TriageWorker(DatabaseJobQueue(session), worker_id="worker-1", lease_seconds=-1)
     await worker.process_one()
 
     result = await Reaper(queue=DatabaseJobQueue(session), max_attempts=3).sweep_once()
@@ -112,7 +121,7 @@ async def test_a_job_that_exhausts_its_attempts_is_cancelled(
     """And is cancelled, not finished, because no run outcome would be true."""
     job_id = await _add_job(sessionmaker)
     queue = DatabaseJobQueue(session)
-    worker = StubWorker(queue, worker_id="worker-1", lease_seconds=-1)
+    worker = TriageWorker(queue, worker_id="worker-1", lease_seconds=-1)
     reaper = Reaper(queue=queue, max_attempts=2)
 
     for _ in range(2):

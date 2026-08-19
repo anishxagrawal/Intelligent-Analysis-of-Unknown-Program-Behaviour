@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.domain.enums import JobStatus, RunOutcome
-from app.domain.models import Job, Sample
+from app.domain.models import Job, Sample, StaticReport
 from app.filetypes.base import FileType
+from app.triage.base import TriageStatus
 
 
 class SampleRead(BaseModel):
@@ -151,3 +153,77 @@ class SubmissionAccepted(BaseModel):
     def sample_url(self) -> str:
         """Where to read the sample record."""
         return f"/api/v1/samples/{self.sha256}"
+
+
+class AnalyzerResultRead(BaseModel):
+    """What one analyzer did, as reported to a caller.
+
+    Present even when the analyzer failed or declined. A response listing only
+    the analyzers that succeeded cannot distinguish "this analyzer broke" from
+    "this analyzer was never configured", and that ambiguity is exactly what a
+    reader needs resolved.
+    """
+
+    name: str
+    status: str = Field(description="ok, failed or skipped.")
+    reason: str | None = Field(
+        default=None,
+        description="Why the analyzer failed or declined. Always present unless it succeeded.",
+    )
+    caps_hit: list[str] = Field(
+        default_factory=list,
+        description="Configured limits this analyzer reached, leaving its answer partial.",
+    )
+    duration_ms: int = 0
+
+
+class TriageReportRead(BaseModel):
+    """What static triage observed about one sample.
+
+    Descriptive only. There is no verdict field, no score and no classification:
+    those need dynamic evidence that static analysis does not have, and they
+    belong to Stage 6. Everything here is a measurement or a quotation.
+
+    Strings, names and other sample-derived values inside ``features`` are
+    attacker-controlled text. They are data. A client rendering them must treat
+    them as such.
+    """
+
+    sha256: str
+    analyzer_version: str = Field(
+        description="Which build of the analysis produced this report.",
+    )
+    status: TriageStatus = Field(
+        description="complete, partial or failed - how much of the intended analysis is here.",
+    )
+    created_at: datetime
+    duration_ms: int
+    app_version: str
+
+    features: dict[str, dict[str, Any]] = Field(
+        description="Findings, namespaced by the analyzer that produced them.",
+    )
+    results: list[AnalyzerResultRead] = Field(
+        description="One entry per analyzer, including those that failed or declined.",
+    )
+    failed_analyzers: list[str] = Field(
+        description="Analyzers that broke. A parse failure is itself evidence, so it is reported.",
+    )
+    caps_hit: list[str] = Field(
+        description="Every limit reached, qualified by analyzer, so truncation is never silent.",
+    )
+
+    @classmethod
+    def from_report(cls, report: StaticReport) -> TriageReportRead:
+        return cls(
+            sha256=report.sample_sha256,
+            analyzer_version=report.analyzer_version,
+            status=report.status,
+            created_at=report.created_at,
+            duration_ms=report.duration_ms,
+            app_version=report.app_version,
+            features=report.features,
+            results=[AnalyzerResultRead(**entry) for entry in report.results],
+            failed_analyzers=list(report.failed_analyzers),
+            caps_hit=list(report.caps_hit),
+        )
