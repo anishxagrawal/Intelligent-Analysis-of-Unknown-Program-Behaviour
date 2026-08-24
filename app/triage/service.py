@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from app.config import Settings
@@ -31,6 +32,7 @@ from app.domain.models import Sample, StaticReport
 from app.logging import get_logger
 from app.storage.base import SampleStorage, StorageError
 from app.triage.analyzers.archive import ArchiveAnalyzer
+from app.triage.analyzers.authenticode import AuthenticodeAnalyzer
 from app.triage.analyzers.elf import ElfStructureAnalyzer
 from app.triage.analyzers.indicators import IndicatorsAnalyzer
 from app.triage.analyzers.macho import MachOStructureAnalyzer
@@ -41,11 +43,19 @@ from app.triage.analyzers.pe import (
     PeStructureAnalyzer,
     PeSymbolsAnalyzer,
 )
+from app.triage.analyzers.rules import RuleMatchAnalyzer
 from app.triage.analyzers.strings import StringsAnalyzer
 from app.triage.analyzers.universal import DEFAULT_UNIVERSAL_ANALYZERS
 from app.triage.base import ANALYZER_VERSION, AnalyzerResult, TriageReport
 from app.triage.isolation import IsolationLimits, run_analyzers_isolated
+from app.triage.packing import (
+    ElfPackingAnalyzer,
+    MachOPackingAnalyzer,
+    PePackingAnalyzer,
+)
 from app.triage.registry import AnalyzerRegistry
+from app.triage.reputation import ReputationSource, default_sources
+from app.triage.reputation import evaluate as evaluate_reputation
 from app.triage.store import latest_report, save_report
 
 from sqlalchemy.ext.asyncio import AsyncSession  # isort: skip
@@ -56,6 +66,12 @@ logger = get_logger(__name__)
 #: analyzer, but it is recorded like one so a report always says why it is
 #: empty rather than simply being empty.
 RETRIEVAL = "retrieval"
+
+#: The name under which reputation facts are recorded. Not an isolated analyzer:
+#: reputation is a lookup by hash, not parsing of hostile bytes, so it runs in the
+#: service - which knows the real digest - rather than in the child process, and a
+#: network source is never handed to the sandbox at all.
+REPUTATION = "reputation"
 
 
 def default_registry() -> AnalyzerRegistry:
@@ -75,6 +91,8 @@ def default_registry() -> AnalyzerRegistry:
             *DEFAULT_UNIVERSAL_ANALYZERS,
             StringsAnalyzer(),
             IndicatorsAnalyzer(),
+            # Universal: rules match bytes, so an unknown file gets scanned too.
+            RuleMatchAnalyzer(),
             PeStructureAnalyzer(),
             PeSymbolsAnalyzer(),
             PeResourcesAnalyzer(),
@@ -83,6 +101,14 @@ def default_registry() -> AnalyzerRegistry:
             ArchiveAnalyzer(),
             OleStructureAnalyzer(),
             OoxmlDocumentAnalyzer(),
+            # Packing analyzers come after the structure analyzers they read
+            # from: they interpret sections, entry point and imports together,
+            # which v7 recorded and deliberately left uninterpreted until now.
+            PePackingAnalyzer(),
+            ElfPackingAnalyzer(),
+            MachOPackingAnalyzer(),
+            # Reads the signature as facts, never as trust: "signed" is not "safe".
+            AuthenticodeAnalyzer(),
         ]
     )
 
@@ -99,6 +125,8 @@ class TriageService:
         registry: AnalyzerRegistry | None = None,
         limits: IsolationLimits | None = None,
         analyzer_version: str = ANALYZER_VERSION,
+        reputation_sources: Sequence[ReputationSource] | None = None,
+        allow_network: bool = False,
     ) -> None:
         self._session = session
         self._storage = storage
@@ -106,6 +134,10 @@ class TriageService:
         self._registry = registry or default_registry()
         self._limits = limits or IsolationLimits()
         self._analyzer_version = analyzer_version
+        self._reputation_sources = (
+            tuple(reputation_sources) if reputation_sources is not None else default_sources()
+        )
+        self._allow_network = allow_network
 
     @property
     def registry(self) -> AnalyzerRegistry:
@@ -133,11 +165,19 @@ class TriageService:
             return existing
 
         started = time.perf_counter()
-        results = await self._analyse(sample)
+        analyzer_results = await self._analyse(sample)
+        # Reputation is a lookup by hash, so it runs here rather than in the
+        # sandbox and is recorded whatever the analyzers found - even a sample
+        # whose bytes could not be read still has a hash worth asking about. It
+        # does not bear on the report status, though: a report whose content
+        # analysis learned nothing is still failed, and a reputation lookup that
+        # succeeded does not rescue it.
+        results = [*analyzer_results, self._reputation(sample)]
         report = TriageReport.from_results(
             sha256=sample.sha256,
             analyzer_version=self._analyzer_version,
             results=results,
+            status_results=analyzer_results,
         )
 
         row = await save_report(
@@ -154,6 +194,24 @@ class TriageService:
             },
         )
         return row
+
+    def _reputation(self, sample: Sample) -> AnalyzerResult:
+        """Consult the reputation sources for this sample's hash.
+
+        Offline sources always run; a network source runs only when this service
+        was built to allow it. The result is recorded like an analyzer's so a
+        report carries reputation beside everything else it knows, and a network
+        source that was skipped is named in the result rather than absent from it.
+        """
+        started = time.perf_counter()
+        features = evaluate_reputation(
+            self._reputation_sources, sample.sha256, allow_network=self._allow_network
+        )
+        return AnalyzerResult.ok(
+            REPUTATION,
+            features,
+            duration_ms=int((time.perf_counter() - started) * 1000),
+        )
 
     async def _analyse(self, sample: Sample) -> list[AnalyzerResult]:
         """Materialise the bytes, run the analyzers, and clean up afterwards."""
@@ -229,4 +287,5 @@ def build_triage_service(
             timeout_seconds=settings.triage_timeout_seconds,
             memory_bytes=settings.triage_memory_bytes,
         ),
+        allow_network=settings.triage_reputation_network_enabled,
     )

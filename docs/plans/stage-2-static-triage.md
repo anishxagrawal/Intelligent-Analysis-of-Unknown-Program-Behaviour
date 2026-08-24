@@ -1,6 +1,7 @@
 # Stage 2 — Static Triage: plan
 
-Status: v6, v7 and v8 built and green; v9 and v10 proposed. Stage 1 (v0–v5) is complete.
+Status: v6, v7 and v8 built and green; v9 built and unit-green, DB-backed acceptance
+pending a working database; v10 proposed. Stage 1 (v0–v5) is complete.
 
 This plan follows the method already established in `VERSIONS.md`: each version is a
 coherent block, work runs as a vertical slice through routes, services, domain and

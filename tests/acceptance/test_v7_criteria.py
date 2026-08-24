@@ -183,11 +183,15 @@ class TestEndToEnd:
 
         assert report.status is TriageStatus.PARTIAL
         # Every PE analyzer fails on it, and each failure is recorded with its
-        # own reason rather than collapsed into one.
+        # own reason rather than collapsed into one. The v9 analyzers that also
+        # parse the PE - packing (which reads its structure) and Authenticode -
+        # fail here too, for the same reason and each on its own.
         assert set(report.failed_analyzers) == {
             "pe_structure",
             "pe_symbols",
             "pe_resources",
+            "pe_packing",
+            "authenticode",
         }
         # The byte-counting analyzers still describe it, which is the whole
         # argument for having them.

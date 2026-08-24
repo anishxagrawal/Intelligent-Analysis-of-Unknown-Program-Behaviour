@@ -198,7 +198,7 @@ The plan, with the reasoning behind each version and the phases inside it, is
 | **v6** | Triage Skeleton | Moderate | 2-3 days | Reports stored per sample and analyzer version, analyzers run in an isolated child process, worker triages, read API | done |
 | **v7** | Structure Analysis | **Hard** | 3-4 days | PE, ELF and Mach-O parsed: sections, entropy, imports, exports, imphash, overlay | done |
 | **v8** | Content Extraction | Moderate | 2-3 days | Strings, indicator candidates, resources, archives, OLE and OOXML under caps | done |
-| **v9** | Packing and Reputation | Moderate-Hard | 3-4 days | Packing signals, rule pack, Authenticode, allowlist, offline-default reputation | pending |
+| **v9** | Packing and Reputation | Moderate-Hard | 3-4 days | Packing signals, rule pack, Authenticode, allowlist, offline-default reputation | built (DB tests unverified) |
 | **v10** | Feature Vector and Profile | Moderate | 2-3 days | Versioned static feature vector, triage signal, detonation profile, re-triage | pending |
 
 ### v6 — Triage Skeleton
@@ -273,6 +273,46 @@ by then rather than being added when it becomes urgent.
 
 **What it does not do:** no deobfuscation, no archive recursion, and no containers other
 than ZIP. Each is deferred with a reason rather than half-built.
+
+### v9 — Packing and Reputation
+
+**Goal:** the two questions that change how a sample must be detonated — is it packed, and
+is anything already known about it — answered as facts, without judging the file.
+
+**Delivers**
+- `pe_packing`, `elf_packing`, `macho_packing`: packing signals computed over the
+  normalised section shape from v7 — high-entropy sections, a high-entropy executable
+  section, a writable-and-executable section, import-table poverty (PE), and an entry point
+  outside every section. Reported as a list of named indicators with the measurements
+  behind them, never as an aggregate "packed" boolean and never naming a packer
+- `rule_match`: an internal, pure-Python rule engine and a versioned pack. Literal byte
+  patterns only, so there is no regular expression to backtrack and no timeout racing one;
+  the pack version is recorded on every report, and a scan window and time budget are
+  enforced and recorded as caps
+- `authenticode`: the PE signature read as facts — presence, certificates, signer subject
+  and issuer, validity window — with `chain_verified: false` stated rather than trust
+  claimed, and no recomputation of the signed PE hash
+- `reputation` with a `ReputationSource` protocol and an offline default: an allowlist
+  (SHA-256 keyed, provenance per entry) that always runs, and a network gate off by
+  default so no hash is disclosed to a third party unless explicitly enabled, every skip
+  logged
+- `ANALYZER_VERSION` bumped `"1"` → `"2"`, so a sample analysed under v8 is re-analysed
+  rather than reused with its v9 facts absent
+
+**The boundary this version defends:** a signal is not a verdict. Every measurement here —
+an entropy of 7.99, a two-entry import table, a valid-looking signature, an allowlist match
+— is recorded as a fact for a later stage to weigh. Nothing in v9 adds them up into
+"packed", "signed therefore safe", or "known good therefore clean"; that judgement needs
+evidence Stage 2 does not have.
+
+**Risk resisted:** packer identification by name, and native scanner dependencies. Both
+trade a durable honest answer for a brittle convenient one, and v9 declines both — the same
+choice v7 made in preferring pefile and pyelftools to LIEF.
+
+**Deferred with reasons:** full Authenticode chain and PE-hash verification (needs a trust
+store and a policy about whose); the priority interaction of a signature (v10, where a
+priority exists); and any YARA-ecosystem rule feed (belongs behind a boundary as an
+optional source, never a core dependency).
 
 ---
 

@@ -46,7 +46,12 @@ SECTION_ALIGNMENT = 0x1000
 EXPORT_DIRECTORY_INDEX = 0
 RESOURCE_DIRECTORY_INDEX = 2
 IMPORT_DIRECTORY_INDEX = 1
+SECURITY_DIRECTORY_INDEX = 4
 DATA_DIRECTORY_COUNT = 16
+
+#: WIN_CERTIFICATE header: revision 2.0, PKCS#7 signed data.
+WIN_CERT_REVISION_2_0 = 0x0200
+WIN_CERT_TYPE_PKCS_SIGNED_DATA = 0x0002
 
 #: A fixed date so two builds of one description are byte-identical. 2020-09-13.
 DEFAULT_TIMESTAMP = 1_600_000_000
@@ -81,6 +86,7 @@ class PeBuilder:
     _exports: tuple[str, list[str]] | None = None
     _resources: list[tuple[int, int, bytes]] = field(default_factory=list)
     _overlay: bytes = b""
+    _signature: bytes = b""
 
     def with_section(
         self, name: str, data: bytes, *, characteristics: int | None = None
@@ -124,6 +130,18 @@ class PeBuilder:
     def with_overlay(self, data: bytes) -> PeBuilder:
         """Append bytes past the end of the last section."""
         self._overlay = data
+        return self
+
+    def with_signature(self, pkcs7_der: bytes) -> PeBuilder:
+        """Attach a PKCS#7 blob as the PE certificate table.
+
+        The blob is a real DER PKCS#7 built by the test with ``cryptography``;
+        this only wraps it in a WIN_CERTIFICATE and points the security data
+        directory at it, so the Authenticode analyzer parses the same structure a
+        signed file carries. Nothing here verifies anything, which is the point:
+        the fixture is a *signed* file, not a *trusted* one.
+        """
+        self._signature = pkcs7_der
         return self
 
     def build(
@@ -218,6 +236,9 @@ class PeBuilder:
             image += entry.data
         image += b"\x00" * (_align(len(image), FILE_ALIGNMENT) - len(image))
         image += self._overlay
+
+        if self._signature:
+            _attach_signature(image, self._signature)
 
         if truncate_to is not None:
             return bytes(image[:truncate_to])
@@ -382,6 +403,33 @@ def _optional_header(
 
     assert len(header) == OPTIONAL_HEADER_SIZE, len(header)
     return header
+
+
+def _attach_signature(image: bytearray, der: bytes) -> None:
+    """Append a WIN_CERTIFICATE table and point the security directory at it.
+
+    The table lives at the end of the file at an eight-byte boundary, which is
+    where a signed PE keeps it, and the security data directory holds its file
+    offset rather than an RVA - the one directory that does.
+    """
+    image += b"\x00" * (_align(len(image), 8) - len(image))
+    cert_offset = len(image)
+
+    entry = bytearray(struct.pack("<IHH", len(der) + 8, WIN_CERT_REVISION_2_0,
+                                  WIN_CERT_TYPE_PKCS_SIGNED_DATA))
+    entry += der
+    entry += b"\x00" * (_align(len(entry), 8) - len(entry))
+    image += entry
+
+    directory_base = (
+        DOS_HEADER_SIZE
+        + len(PE_SIGNATURE)
+        + COFF_HEADER_SIZE
+        + (OPTIONAL_HEADER_SIZE - DATA_DIRECTORY_COUNT * 8)
+    )
+    struct.pack_into(
+        "<II", image, directory_base + SECURITY_DIRECTORY_INDEX * 8, cert_offset, len(entry)
+    )
 
 
 def _section_header(

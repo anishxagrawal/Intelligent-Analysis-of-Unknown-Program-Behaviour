@@ -32,7 +32,11 @@ from app.filetypes.base import FileType
 #: any recorded feature changes, not merely when code moves: reports are keyed
 #: by it, so bumping it is what makes "re-triage everything older than this" a
 #: query rather than an archaeology project.
-ANALYZER_VERSION = "1"
+#:
+#: History: "1" was v6 through v8. "2" adds the v9 packing analyzers, so a
+#: sample analysed under "1" is re-analysed rather than reused with its packing
+#: signals silently absent - the corpus-rot failure the key exists to prevent.
+ANALYZER_VERSION = "2"
 
 #: An empty mapping that cannot be mutated by a caller who receives it.
 _NO_FEATURES: Mapping[str, Any] = MappingProxyType({})
@@ -194,17 +198,26 @@ class TriageReport:
         sha256: str,
         analyzer_version: str,
         results: Sequence[AnalyzerResult],
+        status_results: Sequence[AnalyzerResult] | None = None,
         created_at: datetime | None = None,
     ) -> TriageReport:
         """Assemble a report and derive its status from the results.
 
         Derived rather than passed in: a status a caller can set is a status a
         caller can set wrongly.
+
+        ``status_results`` narrows what the status is derived *from* while
+        ``results`` still records everything. It exists for one case: reputation
+        is a lookup by hash, not analysis of the sample's content, so a report
+        whose every content analyzer failed is still ``failed`` even though the
+        reputation lookup succeeded. Reputation is recorded, but it does not
+        rescue a report that learned nothing from the sample itself. When it is
+        omitted the status is derived from ``results``, as before.
         """
         return cls(
             sha256=sha256,
             analyzer_version=analyzer_version,
-            status=_derive_status(results),
+            status=_derive_status(status_results if status_results is not None else results),
             results=tuple(results),
             created_at=created_at or datetime.now(UTC),
         )

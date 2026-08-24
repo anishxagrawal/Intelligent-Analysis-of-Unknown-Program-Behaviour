@@ -130,6 +130,25 @@ class TestTriageReport:
     def test_a_report_with_no_results_is_failed(self) -> None:
         assert _report().status is TriageStatus.FAILED
 
+    def test_status_results_narrows_what_the_status_is_derived_from(self) -> None:
+        """Reputation is recorded but does not rescue a failed content analysis.
+
+        The reputation lookup succeeds by hash even when every content analyzer
+        failed, so it is in ``results`` but excluded from ``status_results`` - and
+        the report is still failed, because nothing was learned from the sample.
+        """
+        content = [AnalyzerResult.failed("pe", "unreadable")]
+        report = TriageReport.from_results(
+            sha256=DIGEST,
+            analyzer_version="1",
+            results=[*content, AnalyzerResult.ok("reputation", {"allowlisted": False})],
+            status_results=content,
+        )
+
+        assert report.status is TriageStatus.FAILED
+        # Recorded all the same, so the reputation answer is not lost.
+        assert "reputation" in report.features
+
     def test_features_are_namespaced_by_analyzer(self) -> None:
         """Flat merging would let two analyzers silently overwrite each other."""
         report = _report(

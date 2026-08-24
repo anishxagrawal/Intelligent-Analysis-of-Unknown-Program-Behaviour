@@ -431,3 +431,63 @@ rather than omitted.
 internal entities, so declining entity-expansion attacks by policy is stronger than
 relying on a limit inside libexpat. No legitimate OOXML part has a DTD, so the refusal
 costs nothing.
+
+
+## v9 — Packing and Reputation
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-37 | Packing signals are computed and reported without naming a specific packer version | `tests/acceptance/test_v9_criteria.py`, `tests/unit/test_packing.py` | done |
+| AC-38 | Authenticode status is recorded, and a valid signature never reduces triage priority to zero | `tests/acceptance/test_v9_criteria.py`, `tests/unit/test_authenticode.py` | partial |
+| AC-39 | No reputation source performs a network lookup unless explicitly enabled | `tests/acceptance/test_v9_criteria.py`, `tests/unit/test_reputation.py` | done |
+| AC-31 | Every cap hit is recorded on the report rather than silently truncating — re-proved for the rule scan window and the rule time budget | `tests/unit/test_rules.py` | done |
+| AC-41 | No Stage 2 output contains verdict vocabulary — re-proved across packing, rules, Authenticode and reputation | `tests/acceptance/test_v9_criteria.py`, `tests/unit/test_packing.py`, `tests/unit/test_rules.py` | done |
+
+### What "v9 complete" means
+
+Static triage now reads its own measurements together and looks outward for the first
+time. Packing signals interpret section entropy, executable-and-writable sections, import
+poverty and entry-point placement as a set of named indicators — no aggregate "packed"
+boolean and no packer named. An internal, pure-Python rule pack, versioned and recorded on
+every report, matches literal byte patterns (never regular expressions, so there is no
+backtracking to time out). Authenticode signatures are read as facts — signer, issuer,
+validity — and never as trust. And reputation is offline by default: the allowlist runs
+always, a network source never runs unless explicitly enabled, and every skip is recorded.
+
+The analyzer version is bumped `"1"` → `"2"`, so a sample analysed under v8 is re-analysed
+rather than reused with its packing, rule, signature and reputation facts silently absent.
+
+It does **not** mean the following:
+
+**AC-38 is partial, and the gap is deliberate.** The signature *status* is recorded; the
+chain is not verified. Deciding a certificate chains to a trusted root needs a trust store,
+and whose trust store is a policy question a triage analyzer has no standing to answer — a
+targeted sample signed with a stolen certificate would chain perfectly and mean nothing. So
+the analyzer reports `chain_verified: false` as a named fact rather than a claim it cannot
+support, and it does not recompute the Authenticode PE hash, so it never says the signature
+*matches* the file, only that one is *present*. The second half of AC-38 — that a valid
+signature never drives triage priority to zero — lands in v10, where a priority exists to
+reduce; there is none in v9, so the guarantee holds vacuously and is re-asserted there.
+
+**No packer is identified by name.** "Packed with UPX 3.96" needs signatures that age
+badly and claims more than entropy and imports can support; the honest coarse answer is a
+list of indicators, as v4 preferred `unknown` to a guessed file type. Naming a packer is
+deliberately out of scope, not merely unimplemented.
+
+**The rule pack is small and internal, not a YARA feed.** YARA is the industry format and
+`libyara` is native code; this project rejected LIEF for exactly that reason, and a scanner
+pointed at hostile bytes is the worst place to take the risk back. The engine here matches
+literal bytes in pure Python. It ships a handful of descriptive rules over content already
+extracted; importing the community rule ecosystem would belong behind a boundary as an
+optional source, never as a dependency of the core.
+
+**Reputation ships with no network source at all.** The `ReputationSource` protocol and the
+network gate exist so one can be added later without the default ever having reached the
+network. The only source in this version is the offline allowlist, and it ships empty:
+entries carry provenance, but which hashes are known-good is a deployment decision, not one
+this repository makes.
+
+**Verification status this session.** The unit suite is green (`ruff` clean, `mypy` strict
+clean); the DB-backed acceptance and integration suites — including AC-37/38/39 in
+`tests/acceptance/test_v9_criteria.py` — were not run here because the development Postgres
+was not reachable, and are pending a run against a working database.

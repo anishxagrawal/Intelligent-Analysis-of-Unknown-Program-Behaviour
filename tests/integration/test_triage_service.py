@@ -303,10 +303,13 @@ class TestConfiguredService:
 
         assert service.analyzer_version == ANALYZER_VERSION
         # Everything that does not depend on a container format: byte
-        # statistics and the two text analyzers.
+        # statistics, the two text analyzers, and the rule scan. Reputation is
+        # not here - it is a hash lookup run by the service, not an analyzer in
+        # the isolation registry.
         assert service.registry.applicable(FileType.UNKNOWN) == (
             "byte_profile",
             "chunk_entropy",
             "strings",
             "indicators",
+            "rule_match",
         )

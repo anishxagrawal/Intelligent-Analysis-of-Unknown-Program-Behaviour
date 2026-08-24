@@ -150,6 +150,16 @@ class Settings(BaseSettings):
             "on the timeout instead."
         ),
     )
+    triage_reputation_network_enabled: bool = Field(
+        default=False,
+        description=(
+            "Allow reputation sources that perform network lookups. Off by "
+            "default and deliberately so: submitting a sample's hash to a third "
+            "party discloses that you hold the sample, which for a targeted "
+            "sample tells the attacker they were caught. Offline sources such as "
+            "the allowlist are unaffected by this and always run."
+        ),
+    )
 
     # -- Access control ---------------------------------------------------
     rate_limit_per_minute: int = Field(
