@@ -33,6 +33,7 @@ RATE_LIMITED = "auth.rate_limited"
 SUBMISSION_ACCEPTED = "submission.accepted"
 SUBMISSION_REJECTED = "submission.rejected"
 SAMPLE_DOWNLOADED = "sample.downloaded"
+SAMPLE_RETRIAGED = "sample.retriaged"
 
 ALLOWED = "allowed"
 DENIED = "denied"

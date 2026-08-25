@@ -66,6 +66,7 @@ def test_the_scopes_are_the_ones_documented() -> None:
         "jobs:read",
         "samples:download",
         "triage:read",
+        "triage:write",
     }
 
 

@@ -5,8 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_audit_log, get_session, get_storage
+from app.api.deps import get_audit_log, get_session, get_settings_dep, get_storage
 from app.api.errors import AppError, TriageReportNotFoundError
+from app.config import Settings
 from app.domain.schemas import SampleRead, TriageReportRead
 from app.security import audit as events
 from app.security.audit import AuditLog
@@ -14,6 +15,7 @@ from app.security.auth import Caller, require_scope
 from app.security.scopes import Scope
 from app.services.intake import find_sample
 from app.storage.base import SampleNotFoundError, SampleStorage
+from app.triage.service import build_triage_service
 from app.triage.store import latest_report
 
 router = APIRouter(prefix="/samples", tags=["samples"])
@@ -146,4 +148,51 @@ async def read_sample_triage(
         raise TriageReportNotFoundError(
             f"Sample {digest} has not been triaged at the current analyzer version."
         )
+    return TriageReportRead.from_report(report)
+
+
+@router.post(
+    "/{sha256}/triage",
+    response_model=TriageReportRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Re-run static triage for one sample under the current analyzer version",
+)
+async def retriage_sample(
+    request: Request,
+    sha256: str,
+    session: AsyncSession = Depends(get_session),
+    storage: SampleStorage = Depends(get_storage),
+    settings: Settings = Depends(get_settings_dep),
+    audit: AuditLog = Depends(get_audit_log),
+    caller: Caller = Depends(require_scope(Scope.TRIAGE_WRITE)),
+) -> TriageReportRead:
+    """Analyse the sample again and return the new report, keeping the previous one.
+
+    This is a write, and its own scope: it does real work - it decrypts the sample
+    and runs every analyzer - and it inserts a report. A viewer credential that can
+    read a report must not be able to trigger it, which is why ``triage:write`` is
+    separate from ``triage:read``.
+
+    It inserts rather than updates. The earlier report survives, so "what did the
+    analyzer say before this run" always has an answer; a caller asking for "the"
+    report afterwards gets this new one, because it is the most recent.
+    """
+    digest = sha256.lower()
+    sample = await find_sample(session, digest)
+    if sample is None:
+        raise SampleRecordNotFoundError(f"No sample stored with sha256 {sha256}.")
+
+    service = build_triage_service(session=session, storage=storage, settings=settings)
+    report = await service.triage(sample, force=True)
+    await session.commit()
+    await session.refresh(report)
+
+    await audit.record(
+        events.SAMPLE_RETRIAGED,
+        events.ALLOWED,
+        request=request,
+        api_key_id=caller.key_id,
+        detail=f"sha256 {digest} at analyzer version {report.analyzer_version}",
+    )
+
     return TriageReportRead.from_report(report)

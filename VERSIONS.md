@@ -199,7 +199,7 @@ The plan, with the reasoning behind each version and the phases inside it, is
 | **v7** | Structure Analysis | **Hard** | 3-4 days | PE, ELF and Mach-O parsed: sections, entropy, imports, exports, imphash, overlay | done |
 | **v8** | Content Extraction | Moderate | 2-3 days | Strings, indicator candidates, resources, archives, OLE and OOXML under caps | done |
 | **v9** | Packing and Reputation | Moderate-Hard | 3-4 days | Packing signals, rule pack, Authenticode, allowlist, offline-default reputation | built (DB tests unverified) |
-| **v10** | Feature Vector and Profile | Moderate | 2-3 days | Versioned static feature vector, triage signal, detonation profile, re-triage | pending |
+| **v10** | Feature Vector and Profile | Moderate | 2-3 days | Versioned static feature vector, triage signal, detonation profile, re-triage | built (DB tests unverified) |
 
 ### v6 — Triage Skeleton
 
@@ -313,6 +313,46 @@ choice v7 made in preferring pefile and pyelftools to LIEF.
 store and a policy about whose); the priority interaction of a signature (v10, where a
 priority exists); and any YARA-ecosystem rule feed (belongs behind a boundary as an
 optional source, never a core dependency).
+
+### v10 — Feature Vector and Profile
+
+**Goal:** Stage 2 emits the two artifacts the rest of the system consumes, plus the signal
+that orders detonation, and Stage 2 is provably finished.
+
+**Delivers**
+- `StaticFeatureVector`: a versioned, total, descriptive projection of a report into named
+  features. Second most important interface in the project after Stage 5's event schema,
+  because Stage 6 concatenates it with dynamic features; versioned from the first commit
+- Triage signal: an ordinal priority (`ROUTINE`..`PRIORITY`) with the contributing features
+  recorded beside it, computed by simple, legible, versioned rules. Its floor never skips
+  analysis - AC-38's priority half, made concrete
+- `DetonationProfile`: a recommendation for Stage 3 - execution method (direct, host process
+  with a chosen export, interpreter, macro-enabled host, document viewer, container,
+  unsupported), suggested arguments, privilege level and a timeout multiplier for packed
+  samples - with the evidence that chose each field, for every file type
+- Re-triage: `POST /api/v1/samples/{sha256}/triage` behind a new `triage:write` scope,
+  inserting a fresh report and keeping the previous one
+- A backfill script (`app/triage/backfill.py`) that re-triages samples left on an older
+  analyzer version
+- Migration `0005` adding the three artifact columns and the denormalised priority; the v10
+  acceptance criteria in `ACCEPTANCE.md`
+
+**The boundary this version defends:** a feature is an input and a priority is a decision,
+and the two are kept in separate types on purpose. The vector describes; the signal orders;
+neither judges. There is no verdict, no classification, and - the field that looks closest
+to one - no score anywhere in what Stage 2 emits, and a test asserts as much across all
+three artifacts.
+
+**Versioning choice:** the artifacts carry their own versions and do **not** bump
+`ANALYZER_VERSION`. They are projections of the features, not new measurements, so re-running
+the analyzers would produce identical features; a projection rule changing bumps its own
+version, and a reader recomputes the artifacts for a report written before the columns
+existed.
+
+**Deferred with reasons:** a learned signal weighting (Stage 6, over static and dynamic
+features together); constructing the actual detonation command and choosing the VM image
+(Stage 3, which consumes the profile); and moving re-triage onto the job queue rather than
+running it synchronously in the request.
 
 ---
 

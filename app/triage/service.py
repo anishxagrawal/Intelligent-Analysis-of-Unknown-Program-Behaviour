@@ -46,6 +46,7 @@ from app.triage.analyzers.pe import (
 from app.triage.analyzers.rules import RuleMatchAnalyzer
 from app.triage.analyzers.strings import StringsAnalyzer
 from app.triage.analyzers.universal import DEFAULT_UNIVERSAL_ANALYZERS
+from app.triage.artifacts import compute_artifacts
 from app.triage.base import ANALYZER_VERSION, AnalyzerResult, TriageReport
 from app.triage.isolation import IsolationLimits, run_analyzers_isolated
 from app.triage.packing import (
@@ -113,6 +114,27 @@ def default_registry() -> AnalyzerRegistry:
     )
 
 
+def _attach_artifacts(row: StaticReport, sample: Sample) -> None:
+    """Derive the v10 artifacts from a report and store them on the row.
+
+    Derived from the assembled report because they read across the whole of it -
+    the feature vector projects every analyzer's output, the signal reads the
+    vector, the profile reads both the vector and the file type. Stored beside the
+    features so they are frozen with the report; a reader can still recompute them
+    for an older report that predates these columns.
+    """
+    artifacts = compute_artifacts(
+        sha256=row.sample_sha256,
+        analyzer_version=row.analyzer_version,
+        file_type=sample.file_type,
+        features=row.features,
+    )
+    row.feature_vector = artifacts.feature_vector
+    row.triage_signal = artifacts.triage_signal
+    row.detonation_profile = artifacts.detonation_profile
+    row.triage_priority = artifacts.triage_priority
+
+
 class TriageService:
     """Static triage for one sample at a time."""
 
@@ -147,22 +169,28 @@ class TriageService:
     def analyzer_version(self) -> str:
         return self._analyzer_version
 
-    async def triage(self, sample: Sample) -> StaticReport:
+    async def triage(self, sample: Sample, *, force: bool = False) -> StaticReport:
         """Return the report for ``sample``, analysing it if there is not one yet.
 
         The caller commits. Triage runs inside the worker's transaction so the
         report lands with the job state it belongs to, rather than separately
         from it.
+
+        ``force`` re-runs the analysis even when a report already exists, inserting
+        a new report and leaving the earlier one in place. It is what the re-triage
+        endpoint calls: an operator asking "run this again under the current rules"
+        must not be handed the cached answer they are trying to replace.
         """
-        existing = await latest_report(
-            self._session, sample.sha256, analyzer_version=self._analyzer_version
-        )
-        if existing is not None:
-            logger.info(
-                "reusing stored triage report",
-                extra={"sha256": sample.sha256, "analyzer_version": self._analyzer_version},
+        if not force:
+            existing = await latest_report(
+                self._session, sample.sha256, analyzer_version=self._analyzer_version
             )
-            return existing
+            if existing is not None:
+                logger.info(
+                    "reusing stored triage report",
+                    extra={"sha256": sample.sha256, "analyzer_version": self._analyzer_version},
+                )
+                return existing
 
         started = time.perf_counter()
         analyzer_results = await self._analyse(sample)
@@ -185,6 +213,7 @@ class TriageService:
             report,
             duration_ms=int((time.perf_counter() - started) * 1000),
         )
+        _attach_artifacts(row, sample)
         logger.info(
             "triage complete",
             extra={

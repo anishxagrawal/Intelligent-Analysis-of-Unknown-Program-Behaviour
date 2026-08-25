@@ -420,6 +420,22 @@ class StaticReport(Base):
     #: was, and the two move independently.
     app_version: Mapped[str] = mapped_column(String(32), default=APP_VERSION, nullable=False)
 
+    #: The v10 artifacts, derived from ``features`` and stored beside them so they
+    #: are frozen with the report that produced them and queryable by Stage 6 and
+    #: Stage 3. Nullable because a report written before v10 has none; a reader
+    #: recomputes them from ``features`` in that case, so the value is never
+    #: missing to a caller, only to the row. Each JSONB document carries its own
+    #: schema version, which moves independently of the analyzer version because
+    #: these are projections of the features, not new measurements.
+    feature_vector: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    triage_signal: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    detonation_profile: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+    #: The ordinal priority denormalised out of ``triage_signal`` so Stage 3 can
+    #: order its queue with an indexed column rather than a JSON traversal.
+    #: Nullable for pre-v10 rows, which is why it is not part of any status.
+    triage_priority: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+
     sample: Mapped[Sample] = relationship(lazy="joined")
 
     def __repr__(self) -> str:

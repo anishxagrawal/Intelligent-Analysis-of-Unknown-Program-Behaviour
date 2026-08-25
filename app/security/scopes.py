@@ -33,6 +33,12 @@ class Scope(StrEnum):
     #: allowed to fetch the bytes it observed it in.
     TRIAGE_READ = "triage:read"
 
+    #: Asking for a sample to be re-triaged under the current analyzer version.
+    #: Separate from ``triage:read`` because it does work and inserts a report:
+    #: reading a report is cheap and safe, and re-running the analysis is neither,
+    #: so a viewer credential must not be able to trigger it.
+    TRIAGE_WRITE = "triage:write"
+
 
 ALL_SCOPES: frozenset[Scope] = frozenset(Scope)
 

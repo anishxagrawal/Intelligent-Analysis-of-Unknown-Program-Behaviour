@@ -491,3 +491,60 @@ this repository makes.
 clean); the DB-backed acceptance and integration suites — including AC-37/38/39 in
 `tests/acceptance/test_v9_criteria.py` — were not run here because the development Postgres
 was not reachable, and are pending a run against a working database.
+
+
+## v10 — Feature Vector and Profile
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-40 | The static feature vector is versioned and schema-validated | `tests/acceptance/test_v10_criteria.py`, `tests/unit/test_feature_vector.py` | done |
+| AC-42 | A detonation profile is produced for every supported file type, with evidence for each field | `tests/acceptance/test_v10_criteria.py`, `tests/unit/test_profile.py` | done |
+| AC-43 | Re-triage creates a new report and preserves the previous one | `tests/acceptance/test_v10_criteria.py`, `tests/integration/test_retriage_api.py` | done |
+| AC-38 | Authenticode status is recorded, and a valid signature never reduces triage priority to zero | `tests/acceptance/test_v10_criteria.py`, `tests/unit/test_signal.py` | done |
+| AC-41 | No Stage 2 output contains verdict vocabulary — re-proved across the vector, the signal and the profile | `tests/acceptance/test_v10_criteria.py`, `tests/unit/test_signal.py`, `tests/unit/test_profile.py` | done |
+
+### What "v10 complete" means
+
+Stage 2 now emits the two artifacts the rest of the system consumes, plus the signal that
+orders detonation. The **static feature vector** is a versioned, total, descriptive
+projection of a report — the same named fields for every file type, a plain file simply
+carrying zeros where a PE carries sections. The **triage signal** is an ordinal priority
+with the features that argued for it recorded beside it; its floor is `ROUTINE`, never a
+value that skips analysis. The **detonation profile** recommends how Stage 3 should run the
+sample — execution method, arguments, privilege, timeout multiplier — with the evidence for
+each field. All three are computed once, stored on the report, and recomputed on read for a
+report written before the columns existed. Re-triage is exposed at `POST
+/api/v1/samples/{sha256}/triage` behind a new `triage:write` scope, and a backfill script
+re-triages samples left on an older analyzer version.
+
+With AC-38's priority half now met, every v9 and v10 acceptance criterion is defined and
+its test written. **This completes the design of Stage 2.**
+
+It does **not** mean the following:
+
+**The artifacts are versioned independently of the analyzer.** The feature vector, signal
+and profile each carry their own version (`FEATURE_VECTOR_VERSION`, `SIGNAL_VERSION`,
+`PROFILE_VERSION`), and `ANALYZER_VERSION` is deliberately *not* bumped for v10: these are
+projections of the features, not new measurements, so re-running the analyzers would produce
+identical features. A change to a projection rule bumps its own version; only a change to
+what an analyzer measures bumps the analyzer version.
+
+**The signal weighting is deliberately naive.** Each risk indicator raises the priority by
+one step and each reducer lowers it by one, clamped to the ordinal. An ordinal a person can
+re-derive by hand is one they can trust; the learned weighting of static and dynamic
+features together belongs to Stage 6, not to a hand-tuned score pretending to be one.
+
+**The detonation profile is a recommendation, not a plan.** It says a DLL should be run
+through a host process calling an export, or a document opened in a macro-enabled host, and
+it names the evidence — but it does not construct the command line, choose the VM image, or
+know what is installed there. That is Stage 3's work; the profile is the input to it.
+
+**Re-triage runs synchronously in the request.** The endpoint decrypts the sample and runs
+every analyzer before responding, so a large sample makes a slow request. Moving re-triage
+onto the job queue is the obvious next change, and it is not in this version.
+
+**Verification status this session.** The unit suite is green (`ruff` clean, `mypy` strict
+clean); the DB-backed acceptance and integration suites — including AC-40/42/43 in
+`tests/acceptance/test_v10_criteria.py` and `tests/integration/test_retriage_api.py`, and
+migration `0005` — were not run here because the development Postgres was not reachable, and
+are pending a run against a working database.

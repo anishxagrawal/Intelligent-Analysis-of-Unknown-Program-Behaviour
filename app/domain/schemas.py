@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 from app.domain.enums import JobStatus, RunOutcome
 from app.domain.models import Job, Sample, StaticReport
 from app.filetypes.base import FileType
+from app.triage.artifacts import compute_artifacts
 from app.triage.base import TriageStatus
 
 
@@ -213,8 +214,45 @@ class TriageReportRead(BaseModel):
         description="Every limit reached, qualified by analyzer, so truncation is never silent.",
     )
 
+    feature_vector: dict[str, Any] = Field(
+        description="The versioned static feature vector Stage 6 consumes. Descriptive only.",
+    )
+    triage_signal: dict[str, Any] = Field(
+        description=(
+            "An ordinal priority and the features that argued for it. Orders detonation; "
+            "it is not a verdict, and its floor never skips analysis."
+        ),
+    )
+    detonation_profile: dict[str, Any] = Field(
+        description="How Stage 3 should try to run the sample, with evidence for each field.",
+    )
+    triage_priority: int | None = Field(
+        default=None,
+        description="The ordinal priority, denormalised from the signal for ordering.",
+    )
+
     @classmethod
     def from_report(cls, report: StaticReport) -> TriageReportRead:
+        # Prefer the artifacts stored with the report; recompute them for a report
+        # written before v10 added the columns, so a caller always gets them and
+        # never has to know which version produced the row.
+        if report.feature_vector is not None:
+            feature_vector = report.feature_vector
+            triage_signal = report.triage_signal or {}
+            detonation_profile = report.detonation_profile or {}
+            triage_priority = report.triage_priority
+        else:
+            artifacts = compute_artifacts(
+                sha256=report.sample_sha256,
+                analyzer_version=report.analyzer_version,
+                file_type=report.sample.file_type,
+                features=report.features,
+            )
+            feature_vector = artifacts.feature_vector
+            triage_signal = artifacts.triage_signal
+            detonation_profile = artifacts.detonation_profile
+            triage_priority = artifacts.triage_priority
+
         return cls(
             sha256=report.sample_sha256,
             analyzer_version=report.analyzer_version,
@@ -226,4 +264,8 @@ class TriageReportRead(BaseModel):
             results=[AnalyzerResultRead(**entry) for entry in report.results],
             failed_analyzers=list(report.failed_analyzers),
             caps_hit=list(report.caps_hit),
+            feature_vector=feature_vector,
+            triage_signal=triage_signal,
+            detonation_profile=detonation_profile,
+            triage_priority=triage_priority,
         )
