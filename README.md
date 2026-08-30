@@ -141,6 +141,13 @@ What the analyzers report, as of v8:
   a decompression bomb before anything is expanded
 - **documents** — compound file streams and VBA macro source, and OOXML parts,
   external relationships, remote templates and DDE fields
+- **construction** — packing signals with the entropy, import and section-name
+  evidence behind each, and an ordinal indication from a versioned rule set
+- **patterns** — matches from a versioned rule pack, each with its offsets
+- **signing** — the Authenticode certificate table, plus an explicit record of
+  what was not verified: neither the certificate chain nor the signed digest
+- **reputation** — local allowlist records, with the provenance of each entry.
+  Nothing reaches the network unless an operator enables a source
 
 All of it descriptive. There is no verdict, no score and no classification
 anywhere in a triage report, because those need dynamic evidence that static
@@ -264,6 +271,9 @@ Every setting is read from the environment using the `UPA_` prefix, with default
 | `UPA_TRIAGE_WORKSPACE` | `var/triage` | Where decrypted working copies live during analysis |
 | `UPA_TRIAGE_TIMEOUT_SECONDS` | `30` | Per-analyzer deadline before its process is killed |
 | `UPA_TRIAGE_MEMORY_BYTES` | `536870912` | Address-space cap per analyzer, where the platform supports it |
+| `UPA_TRIAGE_RULE_PACK` | _unset_ | JSON rule pack to use instead of the built-in one |
+| `UPA_TRIAGE_ALLOWLIST` | _unset_ | JSON allowlist of known-good digests, provenance required per entry |
+| `UPA_REPUTATION_ALLOW_NETWORK` | `false` | Permit reputation sources that disclose the sample to a third party |
 | `UPA_RATE_LIMIT_PER_MINUTE` | `120` | Requests per API key per minute |
 | `UPA_RATE_LIMIT_BURST` | _rate_ | Largest burst a key may spend at once |
 | `UPA_BOOTSTRAP_API_KEY` | _unset_ | Development key created at startup. Refused in production |

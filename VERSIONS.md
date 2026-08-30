@@ -198,7 +198,7 @@ The plan, with the reasoning behind each version and the phases inside it, is
 | **v6** | Triage Skeleton | Moderate | 2-3 days | Reports stored per sample and analyzer version, analyzers run in an isolated child process, worker triages, read API | done |
 | **v7** | Structure Analysis | **Hard** | 3-4 days | PE, ELF and Mach-O parsed: sections, entropy, imports, exports, imphash, overlay | done |
 | **v8** | Content Extraction | Moderate | 2-3 days | Strings, indicator candidates, resources, archives, OLE and OOXML under caps | done |
-| **v9** | Packing and Reputation | Moderate-Hard | 3-4 days | Packing signals, rule pack, Authenticode, allowlist, offline-default reputation | pending |
+| **v9** | Packing and Reputation | Moderate-Hard | 3-4 days | Packing signals, rule pack, Authenticode, allowlist, offline-default reputation | done |
 | **v10** | Feature Vector and Profile | Moderate | 2-3 days | Versioned static feature vector, triage signal, detonation profile, re-triage | pending |
 
 ### v6 — Triage Skeleton
@@ -273,6 +273,28 @@ by then rather than being added when it becomes urgent.
 
 **What it does not do:** no deobfuscation, no archive recursion, and no containers other
 than ZIP. Each is deferred with a reason rather than half-built.
+
+### v9 — Packing and Reputation
+
+**Goal:** the two questions that change how a sample must be detonated, answered without
+either of them turning into a verdict.
+
+**Delivers**
+- `packing_signals`: named signals - high-entropy sections, import poverty, non-standard
+  section names, writable executable sections, entry-point placement, large overlays -
+  each with the numbers behind it, and an ordinal indication from a versioned rule set
+- `rule_matches`: a versioned pack of literal text and hex patterns, evaluated over a
+  bounded window, with the pack version recorded on every report
+- `code_signing`: the Authenticode certificate table, its certificates, and an explicit
+  record of the two things that were *not* verified
+- `reputation`: a `ReputationSource` protocol, a local allowlist requiring provenance on
+  every entry, and a network gate that refuses by construction
+
+**The discipline this version establishes:** the closer a signal gets to a conclusion,
+the more explicitly it has to stay a description. Packing is how a file was built.
+A signature says who signed it. An allowlist entry says who recorded it and when. None of
+the three says anything about what the file does, and no field name in this version
+implies otherwise.
 
 ---
 

@@ -151,6 +151,31 @@ class Settings(BaseSettings):
         ),
     )
 
+    triage_rule_pack: Path | None = Field(
+        default=None,
+        description=(
+            "JSON rule pack to evaluate instead of the built-in one. The version of "
+            "whichever pack ran is recorded on every report."
+        ),
+    )
+    triage_allowlist: Path | None = Field(
+        default=None,
+        description=(
+            "JSON allowlist of known-good digests. Every entry must name its source "
+            "and the date it was added; a malformed file is refused rather than "
+            "treated as empty, because an allowlist that fails open allows everything."
+        ),
+    )
+    reputation_allow_network: bool = Field(
+        default=False,
+        description=(
+            "Permit reputation sources that disclose the sample to a third party. "
+            "Off by default and deliberately: submitting a hash tells the recipient "
+            "this system holds the sample, and for a targeted sample that tells the "
+            "attacker they were caught."
+        ),
+    )
+
     # -- Access control ---------------------------------------------------
     rate_limit_per_minute: int = Field(
         default=120,

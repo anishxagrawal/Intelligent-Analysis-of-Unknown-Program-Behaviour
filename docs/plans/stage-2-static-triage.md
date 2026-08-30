@@ -1,6 +1,6 @@
 # Stage 2 — Static Triage: plan
 
-Status: v6, v7 and v8 built and green; v9 and v10 proposed. Stage 1 (v0–v5) is complete.
+Status: v6 to v9 built and green; v10 proposed. Stage 1 (v0–v5) is complete.
 
 This plan follows the method already established in `VERSIONS.md`: each version is a
 coherent block, work runs as a vertical slice through routes, services, domain and
@@ -280,8 +280,12 @@ Continuing the existing numbering from AC-25.
    which the format is simple enough to justify.
 2. **Fuzzy hashing.** TLSH builds cleanly and is the default assumption here; ssdeep is
    more widely indexed by external corpora but is painful to build on Windows.
-3. **Rule engine.** yara-python is the obvious choice and a native dependency in the hot
-   path. An internal matcher is weaker but ours.
+3. ~~**Rule engine.**~~ **Settled in v9: an internal matcher.** yara-python is a native
+   dependency in the hot path, handed hostile bytes, with an evaluation cost that is hard
+   to bound. The engine written instead matches literal text and hex patterns with `any`,
+   `all` or a count, and has no regular expressions - a backtracking pattern language
+   would make the timeout the only defence against a crafted input. The cost is the
+   external rule ecosystem, which is real and was accepted knowingly.
 4. **Report storage shape.** A typed column set is queryable and rigid; a JSONB document
    is flexible and easy to leave unvalidated. The likely answer is both — typed columns
    for what is queried and indexed, JSONB for the full raw result.
@@ -341,6 +345,29 @@ and deliberately corrupted.
 The order is deliberate: strings first because every later phase produces text that has
 to be treated the same way, and archives before documents because an OOXML file *is* a
 ZIP and inherits the caps proved in 8.4.
+
+### v9 phases
+
+| Phase | Name | What it proves | Status |
+|---|---|---|---|
+| 9.1 | Packing signals | Entropy distribution, import poverty, section naming and entry-point placement reported as named signals with the evidence for each | done |
+| 9.2 | Rule pack | A versioned pack of byte and text patterns, evaluated under a time bound, with the pack version recorded on every report | done |
+| 9.3 | Code signing | Authenticode presence, signer details and digest comparison, recorded as facts - with what is *not* verified stated as plainly as what is | done |
+| 9.4 | Allowlist | Known-good digests with provenance for each entry, consulted locally | done |
+| 9.5 | Reputation sources | A `ReputationSource` protocol with an offline default, and no network lookup unless one is explicitly enabled | done |
+| 9.6 | Wiring and acceptance | The new analyzers in the default registry, AC-37 to AC-39, docs | done |
+
+Two things shape this version more than the rest.
+
+**"Packed" is a description, not a verdict.** Entropy, import poverty and unusual section
+names describe how a file was built. Installers, protected commercial software and
+compressed resources all look the same way. So v9 reports named signals with the numbers
+behind them, and refuses to name a packer or a version: those need signatures that age
+badly, and a wrong name is worse than none.
+
+**Nothing reaches the network.** Submitting a hash to a third party discloses that this
+system holds the sample, and for a targeted sample that tells the attacker they were
+caught. Every reputation source is offline by default, opt-in per source, and logged.
 
 Later versions are phased the same way, one phase per analyzer family, and are broken out
 when the version begins rather than now.

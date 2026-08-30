@@ -24,10 +24,12 @@ from __future__ import annotations
 import asyncio
 import shutil
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from app.config import Settings
 from app.domain.models import Sample, StaticReport
+from app.filetypes.base import FileType
 from app.logging import get_logger
 from app.storage.base import SampleStorage, StorageError
 from app.triage.analyzers.archive import ArchiveAnalyzer
@@ -36,16 +38,24 @@ from app.triage.analyzers.indicators import IndicatorsAnalyzer
 from app.triage.analyzers.macho import MachOStructureAnalyzer
 from app.triage.analyzers.ole import OleStructureAnalyzer
 from app.triage.analyzers.ooxml import OoxmlDocumentAnalyzer
+from app.triage.analyzers.packing import PackingSignalsAnalyzer
 from app.triage.analyzers.pe import (
     PeResourcesAnalyzer,
     PeStructureAnalyzer,
     PeSymbolsAnalyzer,
 )
+from app.triage.analyzers.reputation import ReputationAnalyzer
+from app.triage.analyzers.rules import RuleMatchAnalyzer
+from app.triage.analyzers.signing import CodeSigningAnalyzer
 from app.triage.analyzers.strings import StringsAnalyzer
 from app.triage.analyzers.universal import DEFAULT_UNIVERSAL_ANALYZERS
 from app.triage.base import ANALYZER_VERSION, AnalyzerResult, TriageReport
 from app.triage.isolation import IsolationLimits, run_analyzers_isolated
 from app.triage.registry import AnalyzerRegistry
+from app.triage.reputation.allowlist import Allowlist
+from app.triage.reputation.base import ReputationSource
+from app.triage.reputation.local import AllowlistSource
+from app.triage.rules.engine import RulePack, load_pack
 from app.triage.store import latest_report, save_report
 
 from sqlalchemy.ext.asyncio import AsyncSession  # isort: skip
@@ -58,7 +68,12 @@ logger = get_logger(__name__)
 RETRIEVAL = "retrieval"
 
 
-def default_registry() -> AnalyzerRegistry:
+def default_registry(
+    file_type: FileType | None = None,
+    *,
+    pack: RulePack | None = None,
+    sources: Sequence[ReputationSource] | None = None,
+) -> AnalyzerRegistry:
     """The analyzers this version runs.
 
     One place, so the API can answer "what would run against this file type"
@@ -66,18 +81,26 @@ def default_registry() -> AnalyzerRegistry:
 
     Universal analyzers come first, deliberately. They cannot be misled by a
     malformed structure, so a file whose format analyzer dies still has a
-    description - which is the case static triage exists for. Text extraction
-    is universal for the same reason: a file no parser will touch still has
+    description - which is the case static triage exists for. Text extraction is
+    universal for the same reason: a file no parser will touch still has
     readable content, and that content is then the only evidence there is.
+
+    ``file_type`` is passed in because the rule engine scopes rules by format
+    and the analyzer protocol carries only a path. Without it, a rule written
+    for Office documents would either fire on everything or on nothing.
     """
     return AnalyzerRegistry(
         [
             *DEFAULT_UNIVERSAL_ANALYZERS,
             StringsAnalyzer(),
             IndicatorsAnalyzer(),
+            RuleMatchAnalyzer(pack=pack, file_type=file_type),
+            ReputationAnalyzer(sources=sources),
             PeStructureAnalyzer(),
             PeSymbolsAnalyzer(),
             PeResourcesAnalyzer(),
+            PackingSignalsAnalyzer(),
+            CodeSigningAnalyzer(),
             ElfStructureAnalyzer(),
             MachOStructureAnalyzer(),
             ArchiveAnalyzer(),
@@ -97,19 +120,33 @@ class TriageService:
         storage: SampleStorage,
         workspace: Path,
         registry: AnalyzerRegistry | None = None,
+        pack: RulePack | None = None,
+        sources: Sequence[ReputationSource] | None = None,
         limits: IsolationLimits | None = None,
         analyzer_version: str = ANALYZER_VERSION,
     ) -> None:
         self._session = session
         self._storage = storage
         self._workspace = workspace
-        self._registry = registry or default_registry()
+        # None means "build one per sample": the rule analyzer is configured
+        # with the sample's file type, so the set is not fixed until there is a
+        # sample to run it against.
+        self._registry = registry
+        self._pack = pack
+        self._sources = sources
         self._limits = limits or IsolationLimits()
         self._analyzer_version = analyzer_version
 
     @property
     def registry(self) -> AnalyzerRegistry:
-        return self._registry
+        """The analyzers this service runs, for a file of unknown type."""
+        return self._registry or self.registry_for(FileType.UNKNOWN)
+
+    def registry_for(self, file_type: FileType) -> AnalyzerRegistry:
+        """The analyzers this service would run against ``file_type``."""
+        if self._registry is not None:
+            return self._registry
+        return default_registry(file_type, pack=self._pack, sources=self._sources)
 
     @property
     def analyzer_version(self) -> str:
@@ -182,7 +219,7 @@ class TriageService:
             # lease while it is still working.
             return await asyncio.to_thread(
                 run_analyzers_isolated,
-                self._registry,
+                self.registry_for(sample.file_type),
                 path,
                 sample.file_type,
                 self._limits,
@@ -220,11 +257,23 @@ def build_triage_service(
     One place that turns configuration into a service, as ``build_storage``
     does for the storage backend.
     """
+    allowlist = (
+        Allowlist.load(settings.triage_allowlist)
+        if settings.triage_allowlist is not None
+        else Allowlist.empty()
+    )
+    pack = load_pack(settings.triage_rule_pack) if settings.triage_rule_pack else None
+
     return TriageService(
         session=session,
         storage=storage,
         workspace=settings.triage_workspace,
-        registry=default_registry(),
+        pack=pack,
+        # Only the local allowlist. A source that discloses the sample is added
+        # by an operator who decided to, never by a default - which is why
+        # ``reputation_allow_network`` gates nothing here: there is nothing to
+        # gate until somebody configures a source.
+        sources=[AllowlistSource(allowlist)],
         limits=IsolationLimits(
             timeout_seconds=settings.triage_timeout_seconds,
             memory_bytes=settings.triage_memory_bytes,

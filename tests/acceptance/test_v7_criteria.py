@@ -182,12 +182,14 @@ class TestEndToEnd:
         await session.commit()
 
         assert report.status is TriageStatus.PARTIAL
-        # Every PE analyzer fails on it, and each failure is recorded with its
-        # own reason rather than collapsed into one.
+        # Every analyzer that needs a parseable PE fails on it, and each failure
+        # is recorded with its own reason rather than collapsed into one.
         assert set(report.failed_analyzers) == {
             "pe_structure",
             "pe_symbols",
             "pe_resources",
+            "packing_signals",
+            "code_signing",
         }
         # The byte-counting analyzers still describe it, which is the whole
         # argument for having them.

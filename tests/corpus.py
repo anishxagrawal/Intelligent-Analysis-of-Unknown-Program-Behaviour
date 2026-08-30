@@ -136,6 +136,7 @@ class PeBuilder:
         lie_about_resource_directory: int | None = None,
         lie_about_entry_point: int | None = None,
         lie_about_section_offset: int | None = None,
+        lie_about_virtual_size: int | None = None,
     ) -> bytes:
         """Assemble the file.
 
@@ -207,8 +208,14 @@ class PeBuilder:
             offset_claim = entry.offset
             if index == 0 and lie_about_section_offset is not None:
                 offset_claim = lie_about_section_offset
+            virtual_claim = None
+            if index == 0 and lie_about_virtual_size is not None:
+                virtual_claim = lie_about_virtual_size
             header += _section_header(
-                entry, declared_size=declared, declared_offset=offset_claim
+                entry,
+                declared_size=declared,
+                declared_offset=offset_claim,
+                declared_virtual_size=virtual_claim,
             )
 
         image = bytearray(header)
@@ -385,12 +392,18 @@ def _optional_header(
 
 
 def _section_header(
-    section: _PlacedSection, *, declared_size: int, declared_offset: int | None = None
+    section: _PlacedSection,
+    *,
+    declared_size: int,
+    declared_offset: int | None = None,
+    declared_virtual_size: int | None = None,
 ) -> bytes:
     name = section.name.encode()[:8].ljust(8, b"\x00")
     return name + struct.pack(
         "<IIIIIIHHI",
-        max(section.virtual_size, 1),
+        declared_virtual_size
+        if declared_virtual_size is not None
+        else max(section.virtual_size, 1),
         section.virtual_address,
         declared_size,
         section.offset if declared_offset is None else declared_offset,
@@ -1535,3 +1548,116 @@ class OoxmlBuilder:
 def minimal_docx() -> bytes:
     """A small Word document with no macros, no fields and no external links."""
     return OoxmlBuilder().build()
+
+
+# -- Authenticode fixtures ---------------------------------------------------
+
+SECURITY_DIRECTORY_INDEX = 4
+
+#: WIN_CERTIFICATE revision 2.0 carrying a PKCS#7 signed-data blob, which is
+#: what Authenticode uses.
+WIN_CERT_REVISION_2 = 0x0200
+WIN_CERT_TYPE_PKCS_SIGNED_DATA = 0x0002
+
+
+def _self_signed_certificate(common_name: str, *, expired: bool) -> bytes:
+    """A throwaway certificate, generated per call.
+
+    Real keys, real DER, and no relationship to any trust store anywhere: the
+    point of the fixture is that the analyzer can read a certificate, not that
+    anybody should believe one.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, common_name)])
+
+    now = datetime.now(UTC)
+    if expired:
+        not_valid_before = now - timedelta(days=800)
+        not_valid_after = now - timedelta(days=400)
+    else:
+        not_valid_before = now - timedelta(days=1)
+        not_valid_after = now + timedelta(days=800)
+
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(not_valid_before)
+        .not_valid_after(not_valid_after)
+        .sign(key, hashes.SHA256())
+    )
+
+    from cryptography.hazmat.primitives import serialization
+
+    return certificate.public_bytes(serialization.Encoding.DER)
+
+
+def signed_pe(
+    *,
+    common_name: str = "Example Signing Authority",
+    expired: bool = False,
+    certificate_count: int = 1,
+    lie_about_certificate_offset: int | None = None,
+    replace_signature: bytes | None = None,
+) -> bytes:
+    """A PE carrying a certificate table.
+
+    The table holds DER certificates wrapped in a WIN_CERTIFICATE header, which
+    is what the security data directory points at in a real signed image.
+    """
+    if replace_signature is not None:
+        payload = replace_signature
+    else:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.serialization import pkcs7
+
+        certificates = [
+            x509.load_der_x509_certificate(
+                _self_signed_certificate(
+                    common_name if index == 0 else f"{common_name} {index}",
+                    expired=expired,
+                )
+            )
+            for index in range(certificate_count)
+        ]
+        # A PKCS#7 "certs-only" structure, which is the shape Authenticode uses
+        # for the certificate table minus the signer information. Enough for an
+        # analyzer that reads certificates and says plainly that it verifies
+        # nothing.
+        payload = pkcs7.serialize_certificates(certificates, serialization.Encoding.DER)
+
+    length = 8 + len(payload)
+    padded = payload + b"\x00" * (-len(payload) % 8)
+    certificate_table = (
+        struct.pack("<IHH", length, WIN_CERT_REVISION_2, WIN_CERT_TYPE_PKCS_SIGNED_DATA)
+        + padded
+    )
+
+    base = PeBuilder().with_section(".text", RETURN_INSTRUCTION * 64).build()
+    offset = len(base)
+    image = bytearray(base) + certificate_table
+
+    # The security directory is the one data directory whose address is a file
+    # offset rather than an RVA, because it describes bytes that are not mapped
+    # into memory at all.
+    pe_offset = struct.unpack_from("<I", image, 0x3C)[0]
+    directory = pe_offset + 4 + COFF_HEADER_SIZE + OPTIONAL_HEADER_SIZE - 128
+    entry = directory + SECURITY_DIRECTORY_INDEX * 8
+    struct.pack_into(
+        "<II",
+        image,
+        entry,
+        offset if lie_about_certificate_offset is None else lie_about_certificate_offset,
+        len(certificate_table),
+    )
+
+    return bytes(image)

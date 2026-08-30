@@ -431,3 +431,60 @@ rather than omitted.
 internal entities, so declining entity-expansion attacks by policy is stronger than
 relying on a limit inside libexpat. No legitimate OOXML part has a DTD, so the refusal
 costs nothing.
+
+
+## v9 — Packing and Reputation
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-37 | Packing signals are computed and reported without naming a specific packer version | `tests/acceptance/test_v9_criteria.py` | done |
+| AC-38 | Authenticode status is recorded, and a valid signature never reduces triage priority to zero | `tests/acceptance/test_v9_criteria.py` | done |
+| AC-39 | No reputation source performs a network lookup unless explicitly enabled | `tests/acceptance/test_v9_criteria.py` | done |
+| AC-41 | No Stage 2 output contains verdict vocabulary — re-proved across the four analyzers most likely to breach it | `tests/acceptance/test_v9_criteria.py` | done |
+
+### What "v9 complete" means
+
+Four things a careless system turns into a verdict are now recorded as descriptions with
+their evidence: packing signals computed from entropy, imports, section naming and
+entry-point placement; matches from a versioned rule pack; the Authenticode certificate
+table; and local reputation records. 908 tests green, coverage 96% against the 90% gate,
+ruff clean, mypy strict clean.
+
+The two disciplines this version is built around:
+
+**"Packed" is a description, not a verdict.** Every commercial installer looks packed.
+The analyzer reports named signals with the numbers behind each — which sections, what
+entropy, how many imports — and an ordinal indication computed from a documented rule set
+whose version lands on the report. It does not name a packer or a version: those need
+signatures that age badly, and a wrong name is worse than none. A section really called
+`UPX1` appears in the evidence as a section name, because that is what it is.
+
+**Nothing reaches the network.** Submitting a hash to a third party tells the recipient
+this system holds the sample; for a targeted sample that tells the attacker they were
+caught. The guard is structural rather than procedural: a network source refuses to
+perform a lookup unless it was constructed as enabled, and refuses loudly, so "nobody had
+a record" and "we did not ask" can never look the same in a report.
+
+What v9 deliberately does not do:
+
+**The rule engine is not YARA.** YARA is the obvious choice and was declined: it is a
+native library compiled into the worker, handed deliberately hostile bytes, with an
+evaluation cost that is hard to bound. The engine here matches literal text and hex
+patterns combined with `any`, `all` or a count, over a bounded window. There are no
+regular expressions, because a pattern language with backtracking makes the timeout the
+only defence against a crafted input. The cost is real and is the point of writing it
+down: no external rule ecosystem, and rules that cannot express what YARA can.
+
+**The certificate chain is not validated, and the signed digest is not verified.** Chain
+validation needs a trust store, revocation data and countersignature handling; digest
+verification needs the Authenticode hash, which is the image hashed with its checksum and
+certificate table excluded. Both are reported as `false` with the reason beside them,
+because a missing field reads as an oversight while an explicit "not checked" reads as
+what it is.
+
+**No reputation source ships.** The protocol, the offline allowlist and the network gate
+are real; a feed client is not, because inventing a vendor API would be speculation. What
+exists is the thing that has to be right before any feed is added.
+
+**Packing signals cover PE only.** ELF and Mach-O carry the same information in different
+places, and the signals would need re-deriving per format rather than translating.
