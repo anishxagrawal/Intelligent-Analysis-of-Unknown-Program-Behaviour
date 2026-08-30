@@ -53,8 +53,8 @@ Two rules hold throughout:
 
 Roughly 11–15 days at a steady pace.
 
-**Stage 1 is complete, and Stage 2 is under way** - see the Stage 2 summary below. Every criterion in `ACCEPTANCE.md` is green: 332 tests,
-95% coverage against a 90% gate, ruff clean, mypy strict clean. What "complete"
+**Stage 1 and Stage 2 are both complete** - see the Stage 2 summary below. Every criterion in `ACCEPTANCE.md` through AC-44 is green,
+ruff clean, mypy strict clean. What "complete"
 does and does not mean — including the unverified Docker artifacts and the
 per-process rate limiter — is written out in full at the end of `ACCEPTANCE.md`.
 
@@ -199,7 +199,7 @@ The plan, with the reasoning behind each version and the phases inside it, is
 | **v7** | Structure Analysis | **Hard** | 3-4 days | PE, ELF and Mach-O parsed: sections, entropy, imports, exports, imphash, overlay | done |
 | **v8** | Content Extraction | Moderate | 2-3 days | Strings, indicator candidates, resources, archives, OLE and OOXML under caps | done |
 | **v9** | Packing and Reputation | Moderate-Hard | 3-4 days | Packing signals, rule pack, Authenticode, allowlist, offline-default reputation | done |
-| **v10** | Feature Vector and Profile | Moderate | 2-3 days | Versioned static feature vector, triage signal, detonation profile, re-triage | pending |
+| **v10** | Feature Vector and Profile | Moderate | 2-3 days | Versioned static feature vector, triage signal, detonation profile, re-triage | done |
 
 ### v6 — Triage Skeleton
 
@@ -295,6 +295,32 @@ the more explicitly it has to stay a description. Packing is how a file was buil
 A signature says who signed it. An allowlist entry says who recorded it and when. None of
 the three says anything about what the file does, and no field name in this version
 implies otherwise.
+
+### v10 — Feature Vector and Profile
+
+**Goal:** Stage 2 emits the two artifacts the rest of the system consumes, and Stage 2 is
+provably finished.
+
+**Delivers**
+- `StaticFeatureVector`: a fixed, named, versioned projection of a report - the interface
+  Stage 6 concatenates with dynamic features - validated by construction so a malformed
+  vector cannot exist
+- Triage signal: an ordinal scheduling priority (`routine` to `priority`) with the features
+  that raised or lowered it recorded beside it. A signature or allowlist entry lowers it but
+  a clamp holds the floor, so nothing ever buys a skip
+- `DetonationProfile`: execution method, arguments, privilege and a timeout multiplier for
+  Stage 3, with the evidence that chose each field
+- Re-triage: `POST /api/v1/samples/{sha256}/triage`, gated on the new `triage:write` scope,
+  re-runs under the current analyzer version and keeps the prior report rather than
+  overwriting it
+- A backfill script that re-triages every sample not at the current analyzer version
+- The v10 acceptance criteria, coverage gate held, ruff and mypy strict clean
+
+**The boundary this version defends:** a feature is an input, a priority is a decision, and
+a verdict is neither. The vector measures, the signal orders a queue, and no field name or
+value in either is `clean`, `malicious` or a score. The derived artifacts are computed from
+the immutable report on read rather than stored, so they cannot drift from what they
+summarise.
 
 ---
 

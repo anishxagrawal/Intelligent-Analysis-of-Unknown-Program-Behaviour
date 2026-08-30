@@ -17,6 +17,7 @@ from app.domain.models import Job
 from app.domain.schemas import JobRead, TriageReportRead
 from app.security.auth import Caller, require_scope
 from app.security.scopes import Scope
+from app.services.intake import find_sample
 from app.triage.store import latest_report
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -60,4 +61,8 @@ async def read_job_triage(
         raise TriageReportNotFoundError(
             f"The sample for job {job_id} has not been triaged at the current analyzer version."
         )
-    return TriageReportRead.from_report(report)
+    # The sample carries the format; the report is keyed by content and does not.
+    sample = await find_sample(session, job.sample_sha256)
+    if sample is None:  # pragma: no cover - a report cannot outlive its sample
+        raise TriageReportNotFoundError(f"The sample for job {job_id} is missing.")
+    return TriageReportRead.from_report(report, file_type=sample.file_type)

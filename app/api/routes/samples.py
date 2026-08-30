@@ -5,8 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_audit_log, get_session, get_storage
+from app.api.deps import get_audit_log, get_session, get_settings_dep, get_storage
 from app.api.errors import AppError, TriageReportNotFoundError
+from app.config import Settings
 from app.domain.schemas import SampleRead, TriageReportRead
 from app.security import audit as events
 from app.security.audit import AuditLog
@@ -14,6 +15,7 @@ from app.security.auth import Caller, require_scope
 from app.security.scopes import Scope
 from app.services.intake import find_sample
 from app.storage.base import SampleNotFoundError, SampleStorage
+from app.triage.service import build_triage_service
 from app.triage.store import latest_report
 
 router = APIRouter(prefix="/samples", tags=["samples"])
@@ -146,4 +148,41 @@ async def read_sample_triage(
         raise TriageReportNotFoundError(
             f"Sample {digest} has not been triaged at the current analyzer version."
         )
-    return TriageReportRead.from_report(report)
+    return TriageReportRead.from_report(report, file_type=sample.file_type)
+
+
+@router.post(
+    "/{sha256}/triage",
+    response_model=TriageReportRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Re-run static triage for one sample under the current analyzer version",
+)
+async def retriage_sample(
+    sha256: str,
+    session: AsyncSession = Depends(get_session),
+    storage: SampleStorage = Depends(get_storage),
+    settings: Settings = Depends(get_settings_dep),
+    caller: Caller = Depends(require_scope(Scope.TRIAGE_WRITE)),
+) -> TriageReportRead:
+    """Analyse the sample again and return the fresh report.
+
+    Re-triage exists because analyzers improve: a sample examined by an older
+    build should be re-examinable under today's one. It always inserts a new
+    report and never touches the old, so the history of what each build said
+    survives - a result explained months later can still be traced to exactly
+    the analyzer that produced it.
+
+    Gated on ``triage:write`` rather than ``triage:read``: this spends work
+    rather than only observing it. The previous report is preserved by
+    construction; the triage store only ever inserts.
+    """
+    digest = sha256.lower()
+    sample = await find_sample(session, digest)
+    if sample is None:
+        raise SampleRecordNotFoundError(f"No sample stored with sha256 {sha256}.")
+
+    service = build_triage_service(session=session, storage=storage, settings=settings)
+    report = await service.triage(sample, force=True)
+    await session.commit()
+
+    return TriageReportRead.from_report(report, file_type=sample.file_type)

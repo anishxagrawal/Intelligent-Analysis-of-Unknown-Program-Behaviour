@@ -1,6 +1,6 @@
 # Stage 2 — Static Triage: plan
 
-Status: v6 to v9 built and green; v10 proposed. Stage 1 (v0–v5) is complete.
+Status: v6 to v10 built and green; Stage 2 complete. Stage 1 (v0–v5) is complete.
 
 This plan follows the method already established in `VERSIONS.md`: each version is a
 coherent block, work runs as a vertical slice through routes, services, domain and
@@ -371,6 +371,22 @@ caught. Every reputation source is offline by default, opt-in per source, and lo
 
 Later versions are phased the same way, one phase per analyzer family, and are broken out
 when the version begins rather than now.
+
+### v10 phases
+
+| Phase | Name | What it proves | Status |
+|---|---|---|---|
+| 10.1 | Feature vector | A fixed, named, versioned projection of a report, validated by construction and total across file types | done |
+| 10.2 | Triage signal | An ordinal priority with the features that raised and lowered it, floored so a signature never buys a skip | done |
+| 10.3 | Detonation profile | Execution method, arguments, privilege and timeout multiplier for every supported type, each with its evidence | done |
+| 10.4 | Re-triage and wiring | `POST /samples/{sha256}/triage` under `triage:write`, and the vector, signal and profile embedded in the triage read | done |
+| 10.5 | Backfill and acceptance | A backfill script for stale analyzer versions, AC-40 to AC-44, docs and the coverage gate | done |
+
+The order mirrors the earlier versions: the artifact the rest of the pipeline depends on
+comes first, the decision built from it second, and the endpoint that produces both on
+demand last. The vector, signal and profile are derived from an immutable report on read
+rather than stored, so the version bumps that govern them are code changes rather than
+migrations.
 
 ## 9. Workflow at the end of Stage 2
 

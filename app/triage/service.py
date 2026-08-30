@@ -152,22 +152,30 @@ class TriageService:
     def analyzer_version(self) -> str:
         return self._analyzer_version
 
-    async def triage(self, sample: Sample) -> StaticReport:
+    async def triage(self, sample: Sample, *, force: bool = False) -> StaticReport:
         """Return the report for ``sample``, analysing it if there is not one yet.
 
         The caller commits. Triage runs inside the worker's transaction so the
         report lands with the job state it belongs to, rather than separately
         from it.
+
+        ``force`` re-runs the analyzers even when a report already exists at the
+        current analyzer version, and inserts the new report beside the old one
+        rather than replacing it. It is how a caller asks "run this again under
+        today's build" - re-triage - without the reuse path quietly handing back
+        the report it wants to supersede. The earlier report survives, because
+        the store only ever inserts.
         """
-        existing = await latest_report(
-            self._session, sample.sha256, analyzer_version=self._analyzer_version
-        )
-        if existing is not None:
-            logger.info(
-                "reusing stored triage report",
-                extra={"sha256": sample.sha256, "analyzer_version": self._analyzer_version},
+        if not force:
+            existing = await latest_report(
+                self._session, sample.sha256, analyzer_version=self._analyzer_version
             )
-            return existing
+            if existing is not None:
+                logger.info(
+                    "reusing stored triage report",
+                    extra={"sha256": sample.sha256, "analyzer_version": self._analyzer_version},
+                )
+                return existing
 
         started = time.perf_counter()
         results = await self._analyse(sample)

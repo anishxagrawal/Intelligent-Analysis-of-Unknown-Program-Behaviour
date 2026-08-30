@@ -488,3 +488,59 @@ exists is the thing that has to be right before any feed is added.
 
 **Packing signals cover PE only.** ELF and Mach-O carry the same information in different
 places, and the signals would need re-deriving per format rather than translating.
+
+---
+
+## v10 — Feature Vector and Profile
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-40 | The static feature vector is versioned and schema-validated | `tests/acceptance/test_v10_criteria.py` | done |
+| AC-41 | No Stage 2 output contains verdict vocabulary — re-proved across the vector, signal, profile and assembled response | `tests/acceptance/test_v10_criteria.py` | done |
+| AC-42 | A detonation profile is produced for every supported file type, with evidence for each field | `tests/acceptance/test_v10_criteria.py` | done |
+| AC-43 | Re-triage creates a new report and preserves the previous | `tests/acceptance/test_v10_criteria.py` | done |
+| AC-44 | Triage never transitions a job to `finished` and never sets a `RunOutcome` — re-proved now that a `POST` re-run exists | `tests/acceptance/test_v10_criteria.py` | done |
+
+### What "v10 complete" means
+
+Stage 2 now emits the two artifacts the rest of the system depends on. The
+`StaticFeatureVector` is a fixed, named, versioned projection of a report — the interface
+Stage 6 concatenates with dynamic features — and it is validated by construction, so a
+vector that does not fit the schema cannot exist. The `DetonationProfile` recommends how
+Stage 3 should run a sample — execution method, arguments, privilege, timeout multiplier —
+and attaches to every field the evidence that chose it. Between them sits the triage
+signal: an ordinal scheduling priority with the features that argued for it recorded
+beside it. Stage 2 is complete.
+
+Three disciplines this version is built around:
+
+**A feature is an input; a priority is a decision; a verdict is neither, and none of the
+three appears here.** The vector measures. The signal orders a queue — high means "look
+sooner", not "this is bad" — and is ordinal precisely so it cannot be read as a probability
+of harm. There is no `clean`, no `malicious`, no score anywhere in the output, and a test
+scans the whole assembled response to keep it that way.
+
+**A signature never buys a skip (AC-38, completed here).** The signal's lowest priority is
+`ROUTINE`, not zero. A signed or allowlisted file is common enough to wait, so its priority
+is reduced — but a clamp holds the floor, because a stolen signing key and a poisoned
+allowlist are exactly how a targeted sample would try to talk its way out of being run.
+
+**The derived artifacts are computed, not stored.** The vector, signal and profile are pure
+functions of an immutable report plus the sample's format, so they are derived on read
+rather than written into a second place that could drift from the report they summarise —
+the same reasoning that keeps an analyzer's features out of the per-analyzer result rows.
+
+What v10 deliberately does not do:
+
+**It does not detonate anything.** The profile is a recommendation for Stage 3, which does
+not exist yet. Nothing here launches a process, and the profile's execution methods name
+what an orchestrator *would* do, not what this code does.
+
+**The feature vector is not the last word on its own fields.** It is version 1. Stage 6 will
+almost certainly want features this set does not carry; adding them is a version bump, which
+is the whole reason the version rides on every vector from the first commit.
+
+**Re-triage is manual.** `POST /samples/{sha256}/triage` and the backfill script re-run
+analysis on request; nothing automatically re-triages the corpus when the analyzer version
+changes. Automatic re-analysis is a scheduling concern, and inventing it before there is a
+scheduler would be speculation.

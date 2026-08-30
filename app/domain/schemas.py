@@ -16,6 +16,9 @@ from app.domain.enums import JobStatus, RunOutcome
 from app.domain.models import Job, Sample, StaticReport
 from app.filetypes.base import FileType
 from app.triage.base import TriageStatus
+from app.triage.profile import DetonationProfile, build_detonation_profile
+from app.triage.signal import compute_signal
+from app.triage.vector import StaticFeatureVector
 
 
 class SampleRead(BaseModel):
@@ -213,8 +216,38 @@ class TriageReportRead(BaseModel):
         description="Every limit reached, qualified by analyzer, so truncation is never silent.",
     )
 
+    feature_vector: StaticFeatureVector = Field(
+        description=(
+            "The versioned, fixed-shape projection of this report that Stage 6 consumes. "
+            "Every field is a measurement or a flag; none is a verdict."
+        ),
+    )
+    triage_signal: dict[str, Any] = Field(
+        description=(
+            "An ordinal scheduling priority and the features that argued for it. "
+            "A priority, never a judgement: high means 'look sooner', not 'this is bad'."
+        ),
+    )
+    detonation_profile: DetonationProfile = Field(
+        description=(
+            "How Stage 3 is recommended to run this sample, with the evidence that chose "
+            "each field. A recommendation the orchestrator owns and may override."
+        ),
+    )
+
     @classmethod
-    def from_report(cls, report: StaticReport) -> TriageReportRead:
+    def from_report(cls, report: StaticReport, *, file_type: FileType) -> TriageReportRead:
+        """Build the response, deriving the vector, signal and profile on read.
+
+        ``file_type`` comes from the sample, not the report: a report is keyed by
+        content and does not carry a format. The three derived artifacts are pure
+        functions of the immutable report plus that format, so they are computed
+        here rather than stored - the same reason the report does not store an
+        analyzer's features twice.
+        """
+        vector = StaticFeatureVector.from_report(report, file_type=file_type)
+        signal = compute_signal(vector)
+        profile = build_detonation_profile(report, file_type)
         return cls(
             sha256=report.sample_sha256,
             analyzer_version=report.analyzer_version,
@@ -226,4 +259,7 @@ class TriageReportRead(BaseModel):
             results=[AnalyzerResultRead(**entry) for entry in report.results],
             failed_analyzers=list(report.failed_analyzers),
             caps_hit=list(report.caps_hit),
+            feature_vector=vector,
+            triage_signal=signal.as_features(),
+            detonation_profile=profile,
         )

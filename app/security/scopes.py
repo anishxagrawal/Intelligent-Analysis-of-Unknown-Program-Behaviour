@@ -33,6 +33,14 @@ class Scope(StrEnum):
     #: allowed to fetch the bytes it observed it in.
     TRIAGE_READ = "triage:read"
 
+    #: Requesting a fresh triage run of a sample already stored. Separate from
+    #: ``triage:read`` because it spends work rather than only observing it: a
+    #: re-triage decrypts the bytes and runs every analyzer again. Separate from
+    #: ``submissions:write`` because it submits nothing - the sample already
+    #: exists - so the credential that re-analyses the corpus need not also be
+    #: the one that can add to it.
+    TRIAGE_WRITE = "triage:write"
+
 
 ALL_SCOPES: frozenset[Scope] = frozenset(Scope)
 
