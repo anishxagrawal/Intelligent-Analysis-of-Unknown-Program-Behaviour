@@ -544,3 +544,46 @@ is the whole reason the version rides on every vector from the first commit.
 analysis on request; nothing automatically re-triages the corpus when the analyzer version
 changes. Automatic re-analysis is a scheduling concern, and inventing it before there is a
 scheduler would be speculation.
+
+---
+
+# Stage 3 — Detonation Orchestrator
+
+The stage that runs a sample and records what happened. Criteria continue from AC-44; the plan
+and the reasoning behind each version are in `docs/plans/stage-3-detonation.md`.
+
+## v11 — Detonation lifecycle
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-45 | Every detonation run terminates in exactly one `RunOutcome` state | `tests/unit/test_fake_provider.py`, `tests/integration/test_detonation_flow.py` | done for the four single-run states; `evasion_suspected` is v12b |
+| AC-46 | A fresh machine is acquired before each run and destroyed after; no run reuses a machine | `tests/unit/test_detonation_service.py` | done against the fake; real snapshot restore is v13 |
+| AC-47 | A run that observes nothing is recorded `no_activity_observed`, never `completed` or clean | `tests/integration/test_detonation_flow.py` | done |
+| AC-49 | Every run record carries a provenance stamp: provider, provider version, profile, timings | `tests/integration/test_detonation_flow.py` | done |
+
+### What "v11 complete" means
+
+The whole detonation lifecycle exists and is proven, without a hypervisor. A `DetonationService`
+acquires a clean machine, applies the v10 `DetonationProfile`, runs, and — the property the stage
+is built around — **destroys the machine on every path**, so no run can contaminate the next; a
+unit test proves destroy runs on success, on a failure at each step, and never fires for a machine
+that was never acquired. A `RunRecord` is stored for each run, keyed to the job and denormalised
+to the sample, insert-only so re-detonation keeps its predecessors.
+
+The honest-outcome rule is enforced where it is derived: `derive_outcome` maps a raw observation
+to one of the five states in one place, and **a sample that launched but did nothing becomes
+`no_activity_observed`, never clean** — asserted both at the mapping and at the stored record.
+
+What v11 deliberately does not do:
+
+**It runs nothing real.** Every provider call goes to an in-process `FakeProvider` scripted to
+return a chosen result. The point of v11 is the orchestration around a provider, not a provider;
+the real hypervisor implementation of the same protocol is v13.
+
+**It does not schedule.** A worker claiming detonation jobs on the queue, timeout *enforcement*
+(as opposed to recording a timed-out result the fake hands it), and the run-outcome distribution
+query are v12. v11 assembles the piece a worker will drive.
+
+**It does not enforce the profile.** The profile is applied and recorded, and its timeout
+multiplier scales the budget, but a fake cannot actually launch a DLL against a chosen export.
+Real execution of the profile is v13, against a real machine.

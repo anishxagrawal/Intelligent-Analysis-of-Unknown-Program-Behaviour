@@ -324,6 +324,41 @@ summarise.
 
 ---
 
+## Stage 3 — version summary
+
+The plan, with the reasoning behind each version and its phases, is
+`docs/plans/stage-3-detonation.md`. Live-VM work was pulled forward from its original
+"last" position; the constraint that follows — no hypervisor on the dev machine — is handled
+as v5 handled Docker: a testable-now core behind a provider protocol, and a real backend that
+ships marked unverified.
+
+| Version | Name | Difficulty | Estimate | What exists at the end | Status |
+|---|---|---|---|---|---|
+| **v11** | Detonation lifecycle | Moderate | 2-3 days | `RunRecord`, a `SandboxProvider` protocol, a fake provider, and a service that acquires-clean → applies the profile → runs → destroys, with destroy guaranteed | done |
+| **v12** | Scheduling and outcomes | **Hard** | 3-4 days | A detonation worker on the existing queue; timeout enforcement; each run one `RunOutcome`; silence recorded honestly | pending |
+| **v12b** | Differential Evasion Probe | **Hard** | 3-4 days | On silence, a bounded one-knob-at-a-time re-detonation campaign — the novelty's first half | pending |
+| **v13** | Real hypervisor provider | Moderate | 2-3 days | A concrete provider behind the v11 protocol, shipped unverified | pending |
+
+### v11 — Detonation lifecycle
+
+**Goal:** the whole run lifecycle, proven against a fake so no hypervisor is needed yet.
+
+**Delivers**
+- `RunRecord`: one detonation of one sample, keyed to the job and denormalised to the sample,
+  insert-only. No verdict, no score - just which of the five `RunOutcome` states the run reached
+- `SandboxProvider` protocol - `acquire_clean`, `apply_profile`, `run`, `destroy` - extracted
+  from the service that calls it, with an in-process `FakeProvider` scriptable to any result
+- `DetonationService`: acquire → apply the v10 `DetonationProfile` → run → **destroy on every
+  path**, so no run can contaminate the next; a unit test proves the guarantee directly
+- `derive_outcome`: the one place a raw observation becomes an outcome, so silence maps to
+  `no_activity_observed` - never clean - and is asserted there
+
+**The boundary this version defends:** static triage described a sample; detonation records what
+happened when it ran, and still refuses to judge it. A run that saw nothing is an unresolved
+result, stored as exactly that.
+
+---
+
 ## Beyond Stage 1
 
 ```

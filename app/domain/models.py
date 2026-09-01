@@ -427,3 +427,74 @@ class StaticReport(Base):
             f"<StaticReport sample={self.sample_sha256[:12]}... "
             f"analyzer={self.analyzer_version} status={self.status.value}>"
         )
+
+
+class RunRecord(Base):
+    """One detonation of one sample, and the outcome it produced.
+
+    Keyed to the job that requested it and denormalised to the sample, so "every
+    run of these bytes" is one query. Insert-only, like a triage report: a
+    re-detonation is another row, and the history of what each run produced
+    survives rather than being overwritten.
+
+    Note what is absent, deliberately: no verdict, no score, no ``clean``. This
+    records *what happened when the sample ran* - which of the five ``RunOutcome``
+    states it reached - and nothing about whether the sample is harmful. Judging
+    it is Stage 6, which needs evidence a single run does not carry. In
+    particular, a run that observed nothing is ``no_activity_observed``, never
+    clean: that distinction is the reason this table, and this project, exist.
+    """
+
+    __tablename__ = "run_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("jobs.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    sample_sha256: Mapped[str] = mapped_column(
+        String(SHA256_LENGTH),
+        ForeignKey("samples.sha256", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+
+    #: Which sandbox provider ran this, and its version. Part of provenance: a
+    #: fake, a local VM and a cloud image do not observe the same things, so a
+    #: run explained later must say what executed it.
+    provider: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    provider_version: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    outcome: Mapped[RunOutcome] = mapped_column(RUN_OUTCOME_ENUM, nullable=False, index=True)
+
+    #: The detonation profile applied, stored as it was at run time so the run is
+    #: explicable against exactly what shaped it - not against whatever the
+    #: profile rules produce today.
+    profile: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+    #: The clean snapshot this run started from, if the provider uses one.
+    snapshot_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    #: An index of artifacts retained from the run - memory dumps, dropped files.
+    #: The bytes live in storage; this records what exists, not the bytes.
+    artifacts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+
+    #: Present only when the run did not reach a natural end: the launch error, or
+    #: why it was cut off. Free text, read by people rather than branched on.
+    failure_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False, index=True
+    )
+
+    app_version: Mapped[str] = mapped_column(String(32), default=APP_VERSION, nullable=False)
+
+    def __repr__(self) -> str:
+        return (
+            f"<RunRecord job={self.job_id} sample={self.sample_sha256[:12]}... "
+            f"outcome={self.outcome.value} provider={self.provider}>"
+        )
