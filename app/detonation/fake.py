@@ -45,12 +45,17 @@ class FakeProvider:
         *,
         fail_at: str | None = None,
         error: Exception | None = None,
+        run_duration_seconds: float = 0.0,
     ) -> None:
         if fail_at is not None and fail_at not in {"acquire_clean", "apply_profile", "run"}:
             raise ValueError(f"fail_at must be a lifecycle step, got {fail_at!r}.")
         self._result = result or DetonationResult(launched=True, activity_observed=True)
         self._fail_at = fail_at
         self._error = error or RuntimeError(f"fake failure at {fail_at}")
+        #: How long this run "takes". A real provider self-enforces its timeout by
+        #: killing the machine; the fake models the same decision by comparing this
+        #: to the budget it is given, so a run over budget returns ``timed_out``.
+        self._run_duration = run_duration_seconds
         self._ids = count(1)
 
         #: The lifecycle calls made, in order, for assertions.
@@ -80,6 +85,16 @@ class FakeProvider:
         self.events.append("run")
         if self._fail_at == "run":
             raise self._error
+        if self._run_duration > timeout_seconds:
+            # Over budget: a real provider would kill the machine here. The fake
+            # returns the timed-out result the orchestrator maps to TIMED_OUT,
+            # preserving whatever activity had been seen before the cut-off.
+            return DetonationResult(
+                launched=self._result.launched,
+                activity_observed=self._result.activity_observed,
+                timed_out=True,
+                artifacts=self._result.artifacts,
+            )
         return self._result
 
     def destroy(self, machine: Machine) -> None:

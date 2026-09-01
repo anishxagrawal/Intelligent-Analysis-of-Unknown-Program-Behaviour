@@ -587,3 +587,43 @@ query are v12. v11 assembles the piece a worker will drive.
 **It does not enforce the profile.** The profile is applied and recorded, and its timeout
 multiplier scales the budget, but a fake cannot actually launch a DLL against a chosen export.
 Real execution of the profile is v13, against a real machine.
+
+## v12 — Scheduling and outcomes
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-45 | Every detonation run terminates in exactly one `RunOutcome`, and the worker finishes the job with it | `tests/integration/test_detonation_worker.py` | done for the four single-run states; `evasion_suspected` is v12b |
+| AC-47 | A run that observed nothing finishes the job as `no_activity_observed`, never `completed` or clean | `tests/integration/test_detonation_worker.py` | done |
+| AC-48 | The detonation profile sets the run's timeout: the effective budget is the base times the profile multiplier | `tests/unit/test_detonation_service.py`, `tests/integration/test_detonation_worker.py` | done for the timeout; real execution of method/args/privilege is v13 |
+
+### What "v12 complete" means
+
+The worker runs claimed jobs on the real queue and finishes them. It is the first caller of
+`complete` in the system - the triage worker deliberately never was - so the `running → finished`
+transition, carrying one of the five outcomes, happens here for the first time. The run record
+and the job's completion are written in a single transaction, so a finished job and the run that
+finished it cannot disagree.
+
+Two failures are kept apart, because their correct handling differs. A sample that timed out,
+crashed on launch or did nothing is a fact about the sample, finished as an outcome. The worker
+failing - a provider that cannot acquire a machine - is not: the job returns to the queue and is
+retried until its attempts run out, with no outcome invented for a run that did not conclude. A
+test holds each path.
+
+The Gap-1 headline is a query: `outcome_counts` reports how many runs reached each of the five
+states, with every state present as a key even at zero, so `no_activity_observed` is a counted
+category rather than a number that quietly rounds to clean.
+
+What v12 deliberately does not do:
+
+**It still runs nothing real.** Timeout enforcement is modelled by the fake comparing a
+configured duration to the budget and returning `timed_out`; a real provider will enforce it by
+killing the machine. Wall-clock enforcement against a real run is v13.
+
+**It does not heartbeat during a run.** One claim runs one detonation, and the lease is
+configured to exceed the run budget, so a single run cannot outlive its lease. When runs grow
+long enough to approach the lease, a heartbeat during the run is the next addition.
+
+**Only one worker is wired to run.** `DetonationWorker` exists and is tested, but which worker a
+deployment runs - triage, detonation, or both - is left until Stage 4 gives the two a reason to
+scale apart. The plan records this as an open question rather than settling it early.

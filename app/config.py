@@ -116,6 +116,17 @@ class Settings(BaseSettings):
         ),
     )
 
+    # -- Detonation (Stage 3) ---------------------------------------------
+    detonation_timeout_seconds: float = Field(
+        default=120.0,
+        gt=0,
+        description=(
+            "Base wall-clock budget for one detonation run, before the profile's timeout "
+            "multiplier is applied. A packed sample's profile stretches it; the lease must "
+            "comfortably exceed the effective timeout, or a healthy run loses its job mid-run."
+        ),
+    )
+
     # -- Static triage (Stage 2) ------------------------------------------
     triage_enabled: bool = Field(
         default=True,

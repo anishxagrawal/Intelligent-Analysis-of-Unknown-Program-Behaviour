@@ -335,7 +335,7 @@ ships marked unverified.
 | Version | Name | Difficulty | Estimate | What exists at the end | Status |
 |---|---|---|---|---|---|
 | **v11** | Detonation lifecycle | Moderate | 2-3 days | `RunRecord`, a `SandboxProvider` protocol, a fake provider, and a service that acquires-clean → applies the profile → runs → destroys, with destroy guaranteed | done |
-| **v12** | Scheduling and outcomes | **Hard** | 3-4 days | A detonation worker on the existing queue; timeout enforcement; each run one `RunOutcome`; silence recorded honestly | pending |
+| **v12** | Scheduling and outcomes | **Hard** | 3-4 days | A detonation worker on the existing queue; timeout enforcement; each run one `RunOutcome`; silence recorded honestly | done |
 | **v12b** | Differential Evasion Probe | **Hard** | 3-4 days | On silence, a bounded one-knob-at-a-time re-detonation campaign — the novelty's first half | pending |
 | **v13** | Real hypervisor provider | Moderate | 2-3 days | A concrete provider behind the v11 protocol, shipped unverified | pending |
 
@@ -356,6 +356,27 @@ ships marked unverified.
 **The boundary this version defends:** static triage described a sample; detonation records what
 happened when it ran, and still refuses to judge it. A run that saw nothing is an unresolved
 result, stored as exactly that.
+
+### v12 — Scheduling and outcomes
+
+**Goal:** the worker runs claimed jobs on the real queue, and the five-state outcome model
+becomes real - most importantly, silence is finished honestly.
+
+**Delivers**
+- `DetonationWorker`: claims a job on the existing `DatabaseJobQueue` (reusing the v3 lease and
+  attempt machinery), detonates the sample, and is the first caller of `complete` - finishing
+  the job with the run's `RunOutcome`. The run record and the completion commit together
+- The two failures kept apart: a sample outcome (`timed_out`, `crashed_on_launch`,
+  `no_activity_observed`, `completed`) finishes the job; the *worker* failing hands it back to
+  the queue to be retried, with no outcome invented
+- Timeout enforcement: the effective budget is the base timeout times the profile's multiplier,
+  and a run over it is `timed_out` - a packed sample's profile buys it more time
+- `outcome_counts`: the run-outcome distribution, with every one of the five states a key even
+  at zero, so `no_activity_observed` is a counted category rather than a rounding error
+
+**The boundary this version defends:** a job reaches `finished` only through a real run, and a
+run that observed nothing finishes it as `no_activity_observed` - never as clean, never as a
+job quietly marked done.
 
 ---
 

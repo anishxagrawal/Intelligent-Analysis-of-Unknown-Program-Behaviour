@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.detonation.base import DetonationResult
@@ -77,3 +77,19 @@ async def runs_for_sample(session: AsyncSession, sha256: str) -> list[RunRecord]
         .order_by(RunRecord.created_at.desc(), RunRecord.id.desc())
     )
     return list((await session.execute(statement)).scalars().all())
+
+
+async def outcome_counts(session: AsyncSession) -> dict[RunOutcome, int]:
+    """How many runs reached each outcome - the Gap-1 headline distribution.
+
+    Every one of the five outcomes is a key, including the ones with zero runs,
+    because the point of the table is that ``no_activity_observed`` is a real and
+    countable category. Reporting it only when non-empty would let it round to
+    nothing on exactly the day it matters.
+    """
+    statement = select(RunRecord.outcome, func.count()).group_by(RunRecord.outcome)
+    rows = (await session.execute(statement)).all()
+    counts = {outcome: 0 for outcome in RunOutcome}
+    for outcome, total in rows:
+        counts[outcome] = total
+    return counts
