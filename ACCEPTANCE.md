@@ -807,3 +807,36 @@ The stream's shape is fixed now so that store is a straightforward mapping.
 **It does not enrich.** Context enrichment - threat-intel matches and the like - needs external
 data and is deferred to its own version rather than half-built. Normalisation orders and
 deduplicates; it adds no opinion.
+
+## v18 — Telemetry store and replay
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-61 | A detonation retains its normalised trace, keyed to the run and reconstructable faithfully | `tests/integration/test_telemetry_replay.py` | done |
+| AC-62 | Analysis can be replayed over a recorded run's stored events with no provider or machine involved | `tests/integration/test_telemetry_replay.py`, `tests/unit/test_replay.py` | done |
+
+### What "v18 complete" means
+
+A run's normalised events are retained, and a detonation stores them as it records the run, so
+telemetry is kept by default. `TelemetryTrace` is insert-only, keyed to the run, and carries the
+dedup and drop counts so a replay can tell a whole stream from a collapsed or capped one.
+
+Replay is the property the store exists for: `replay_run` and `replay_sample` hand a stored run's
+events to any analysis function, with no provider and no machine anywhere - a test runs a replay
+from a fresh session that has never seen a sandbox. This is what decouples expensive, VM-bound
+detonation from cheap, repeatable analysis: a new rule pack or model, once it exists, is run over
+every historical run without re-detonating one. Stage 5 is complete.
+
+What v18 deliberately does not do:
+
+**No real analyses yet.** The example replay analysis is a behaviour summary; feature extraction,
+the behaviour graph and detection are Stage 6. Replay is the mechanism that will let them be
+applied to history the moment they land.
+
+**One trace per run, as a document.** Events are stored as a per-run JSON document, which replay
+reads whole. Typed per-event rows for querying single events across runs are a later refinement,
+once there is a query to shape them.
+
+**No queue yet.** The design puts a queue between detonation and analysis to decouple their rates;
+with replay in place and analysis not yet built, that queue is deferred until there is a real
+consumer to feed.

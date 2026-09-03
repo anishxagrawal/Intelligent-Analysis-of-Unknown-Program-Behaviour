@@ -500,7 +500,7 @@ repeatable analysis.
 | Version | Name | Difficulty | Estimate | What exists at the end | Status |
 |---|---|---|---|---|---|
 | **v17** | Normalisation | Moderate | 2-3 days | Many event sources merged into one ordered, deduplicated, bounded stream, with what that cost recorded | done |
-| **v18** | Telemetry store and replay | **Hard** | 3-4 days | A durable store of normalised traces, and replay over recorded runs without a VM | pending |
+| **v18** | Telemetry store and replay | **Hard** | 3-4 days | A durable store of normalised traces, and replay over recorded runs without a VM | done |
 
 ### v17 — Normalisation
 
@@ -515,6 +515,22 @@ stage reads.
 
 **The boundary this version defends:** normalisation adds order and removes duplicates; it adds no
 opinion, and never hides what it collapsed or capped.
+
+### v18 — Telemetry store and replay
+
+**Goal:** retain a run's normalised events so analysis can be re-run over history without a VM -
+the decoupling of expensive detonation from cheap, repeatable analysis.
+
+**Delivers**
+- `TelemetryTrace`: a run's normalised stream, stored insert-only and keyed to the run, with the
+  dedup and drop counts so a replay knows if the stream was collapsed or capped
+- A detonation stores its trace as it records the run, so telemetry is retained by default
+- Replay: `replay_run` and `replay_sample` hand a stored run's events to any analysis function -
+  no provider, no machine - with a behaviour summary as the example analysis; the real ones are
+  Stage 6
+
+**The boundary this version defends:** a trace is written once and read back faithfully. Replay
+reads exactly what a live analysis would have, and knows if the stream was truncated.
 
 ---
 

@@ -30,6 +30,8 @@ from app.detonation.store import save_run_record
 from app.domain.enums import RunOutcome
 from app.domain.models import Job, RunRecord
 from app.logging import get_logger
+from app.telemetry.normalise import normalise_events
+from app.telemetry.store import save_trace
 from app.triage.profile import DetonationProfile
 
 logger = get_logger(__name__)
@@ -77,10 +79,12 @@ class DetonationService:
         session: AsyncSession,
         provider: SandboxProvider,
         base_timeout_seconds: float = DEFAULT_DETONATION_TIMEOUT,
+        store_telemetry: bool = True,
     ) -> None:
         self._session = session
         self._provider = provider
         self._base_timeout = base_timeout_seconds
+        self._store_telemetry = store_telemetry
 
     async def detonate(self, job: Job, profile: DetonationProfile) -> RunRecord:
         """Run ``job``'s sample under ``profile`` and record the outcome.
@@ -109,6 +113,20 @@ class DetonationService:
             finished_at=finished_at,
             failure_reason=_failure_reason(outcome, result, timeout),
         )
+
+        if self._store_telemetry:
+            # Flush first so the run row exists for the trace's foreign key - the
+            # two have no ORM relationship to order the inserts on their own. The
+            # events are normalised on the way in, so what is stored is what a
+            # replay will read.
+            await self._session.flush()
+            await save_trace(
+                self._session,
+                run_id=record.id,
+                sample_sha256=job.sample_sha256,
+                trace=normalise_events(result.events),
+            )
+
         logger.info(
             "detonation complete",
             extra={

@@ -1,7 +1,7 @@
 # Stage 5 — Data Collection and Normalisation: plan
 
-Status: v17 built and green; v18 proposed. Stages 1–2 complete; Stage 3 (v11–v12c) and Stage 4
-core (v14–v16) built.
+Status: v17 and v18 built and green; Stage 5 complete. Stages 1–2 complete; Stage 3 (v11–v12c) and
+Stage 4 core (v14–v16) built.
 
 Method as before: each version a coherent, vertical slice, ending green; the event schema (v14)
 is the fixed interface this stage collects into.
@@ -33,7 +33,7 @@ rule or model can be applied to history without re-detonating.
 | Version | Name | Difficulty | Estimate | What exists at the end | Status |
 |---|---|---|---|---|---|
 | **v17** | Normalisation | Moderate | 2-3 days | Many event sources merged into one ordered, deduplicated, bounded stream, with what that cost recorded | done |
-| **v18** | Telemetry store and replay | **Hard** | 3-4 days | A durable store of normalised traces, and replay - re-running analysis over recorded runs without a VM | pending |
+| **v18** | Telemetry store and replay | **Hard** | 3-4 days | A durable store of normalised traces, and replay - re-running analysis over recorded runs without a VM | done |
 
 ### v17 — Normalisation
 
@@ -54,6 +54,21 @@ opinion, and it never hides what it collapsed or capped.
 later concern; statistical sampling beyond a head-cap is deferred until real volumes show it is
 needed.
 
+### v18 — Telemetry store and replay
+
+**Goal:** retain a run's normalised events so analysis can be re-run over history without a VM.
+
+**Delivers**
+- `TelemetryTrace`: a run's normalised event stream, stored insert-only and keyed to the run, with
+  the dedup and drop counts so a replay knows whether the stream was collapsed or capped
+- A detonation stores its trace as it records the run, so telemetry is retained by default
+- Replay: `replay_run` and `replay_sample` hand a stored run's events to any analysis function -
+  no provider, no machine - which is the decoupling of expensive detonation from cheap analysis.
+  A behaviour summary is included as the example analysis; the real ones are Stage 6
+
+**The boundary this version defends:** a trace is written once and read back faithfully; replay
+reads exactly what a live analysis would have, and knows if the stream was truncated.
+
 ## 4. Acceptance criteria
 
 Continuing from AC-58.
@@ -62,6 +77,8 @@ Continuing from AC-58.
 |---|---|
 | AC-59 | A run's event sources are merged into one deterministically ordered, deduplicated stream, with duplicates counted rather than silently dropped |
 | AC-60 | The normalised stream is volume-bounded; a stream over the cap records how many events were dropped and is marked truncated |
+| AC-61 | A detonation retains its normalised trace, keyed to the run and reconstructable faithfully |
+| AC-62 | Analysis can be replayed over a recorded run's stored events with no provider or machine involved |
 
 ## 5. Open questions to settle before v18
 

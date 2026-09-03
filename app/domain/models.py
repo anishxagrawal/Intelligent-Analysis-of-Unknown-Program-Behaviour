@@ -558,3 +558,62 @@ class EvasionCampaign(Base):
             f"<EvasionCampaign sample={self.sample_sha256[:12]}... "
             f"tried={len(self.knobs_tried)} woke_under={self.woke_under}>"
         )
+
+
+class TelemetryTrace(Base):
+    """One run's normalised event stream, kept so analysis can be replayed.
+
+    This is what makes detonation and analysis independent. A run is expensive and
+    VM-bound; analysing it is cheap and repeatable. Because the normalised events
+    are retained here, a new rule pack or model can be run over every historical
+    run without touching a virtual machine again - the replay the whole pipeline is
+    built around.
+
+    Insert-only and keyed to the run that produced it. The events are stored as the
+    normalised stream, with the counts that say whether it was collapsed or capped,
+    so a replay reads exactly what a live analysis would have and knows if the
+    stream was truncated.
+    """
+
+    __tablename__ = "telemetry_traces"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("run_records.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    sample_sha256: Mapped[str] = mapped_column(
+        String(SHA256_LENGTH),
+        ForeignKey("samples.sha256", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+
+    #: Which event schema these were recorded under, so a replay knows whether it
+    #: understands them rather than misreading a stream from an older schema.
+    schema_version: Mapped[str] = mapped_column(String(32), nullable=False)
+
+    #: The normalised event stream, ordered and deduplicated, one JSON object per
+    #: event. A per-run document rather than typed per-event rows: replay reads a
+    #: whole run at a time, and typed columns for querying single events are a later
+    #: refinement once there is a query to shape them.
+    events: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+
+    event_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    #: What normalisation cost, kept so a replay can tell a whole stream from a
+    #: collapsed or capped one rather than trusting it silently.
+    duplicates_removed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    dropped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    truncated: Mapped[bool] = mapped_column(default=False, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False, index=True
+    )
+    app_version: Mapped[str] = mapped_column(String(32), default=APP_VERSION, nullable=False)
+
+    def __repr__(self) -> str:
+        return (
+            f"<TelemetryTrace run={self.run_id} sample={self.sample_sha256[:12]}... "
+            f"events={self.event_count} truncated={self.truncated}>"
+        )
