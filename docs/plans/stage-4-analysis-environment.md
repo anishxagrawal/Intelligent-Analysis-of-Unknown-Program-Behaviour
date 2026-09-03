@@ -1,0 +1,90 @@
+# Stage 4 — Analysis Environment: plan
+
+Status: v14 built and green; v15 onward proposed. Stages 1–2 complete; Stage 3 (v11–v12c) built.
+
+This plan continues the method from the earlier stages: each version is a coherent block,
+delivered as a vertical slice, ending green; protocols and schemas are versioned from their
+first commit.
+
+Ordering note: this is the environment the orchestrator (Stage 3) runs samples in. Its real
+sensors live *inside* an analysis VM, which this development machine cannot yet run. So Stage 4
+is split the way Stage 3 was: the schema and the logic are built and tested against a synthetic
+harness now, and the in-VM agent that produces real telemetry ships later, marked unverified,
+where a hypervisor exists. This also resolves why v14 (the event schema) is built ahead of the
+real hypervisor provider (Stage 3's v13): a real VM that runs a sample can observe nothing until
+the schema and sensors it would emit into exist, so the schema comes first.
+
+---
+
+## 1. What Stage 4 is for
+
+From `docs/Project-Report.md` §8.5, the analysis environment is the isolated VM the sample runs
+in, with sensors observing from inside the boundary:
+
+- **Five sensors** — process, system call, network, file system, registry.
+- **Simulated internet** — fake DNS/HTTP/TLS so a sample's network behaviour is visible without
+  real connectivity.
+- **Evasion handling** — sleep-patching, stall detection, simulated user activity, VM-artifact
+  masking, and re-detonation under alternative configurations. These are the knobs the
+  Differential Evasion Probe (v12b) flips.
+
+Everything downstream reads the events these produce, which is why the event schema is the
+system's most important interface.
+
+## 2. Boundaries this stage must protect
+
+**The event schema is the interface, and it is descriptive.** Every sensor produces one shape,
+defined at the behavioural level, carrying no judgement. A verdict field on an event would let
+the schema pre-judge the evidence Stage 6 is meant to reason over.
+
+**Sample-derived text is data.** Written paths, resolved hosts and registry values inside events
+are attacker-influenced; they are stored as data, never used as a path this system opens, never
+executed, never rendered as a live link - the same rule static triage established.
+
+**The DEP knobs are the same set the probe already varies.** v16 makes the knobs from v12b real;
+their names are fixed now so the two cannot drift.
+
+## 3. Version breakdown
+
+| Version | Name | Difficulty | Estimate | What exists at the end | Status |
+|---|---|---|---|---|---|
+| **v14** | Event schema and harness | Moderate | 2-3 days | The versioned, validated event schema across all five sensors, and a synthetic harness that produces it | done |
+| **v15** | Simulated internet | Moderate | 2-3 days | Fake DNS/HTTP/TLS responders producing network events, testable with a local harness | pending |
+| **v16** | Sensors and evasion knobs | **Hard** | 4-5 days | The DEP knobs made real (clock, VM tells, fake user, network) and the in-VM sensor agent (shipped unverified) | pending |
+
+### v14 — Event schema and harness
+
+**Goal:** the interface everything downstream depends on, and a way to produce it before a real
+sensor exists, so Stages 5 and 6 can be built and tested now.
+
+**Delivers**
+- `Event`: a versioned, schema-validated behavioural event - sensor, action, timestamp relative
+  to run start, actor, target, and sensor-specific details. Frozen and total, like the static
+  feature vector, and descriptive: no verdict, no score
+- `EventSensor`: the five sensors, named on every event so a gap in one is visible
+- A synthetic sensor harness producing schema-valid traces across all sensors, and an explicit
+  empty trace - the honest input behind `no_activity_observed`
+- `DetonationResult` carries events, so a run's telemetry has its final shape from the start
+
+**The boundary this version defends:** the schema records what happened and never what it means.
+It is the evidence later stages reason over, and evidence that pre-judges itself is not evidence.
+
+## 4. Acceptance criteria
+
+Continuing from AC-54.
+
+| ID | Requirement |
+|---|---|
+| AC-55 | Behavioural events conform to a single versioned, schema-validated event schema, across all five sensors, with no verdict vocabulary |
+
+## 5. Open questions to settle before v15
+
+1. **Event volume and sampling.** High-frequency syscalls can swamp a run. Where sampling
+   happens - producer or collector - and how it is recorded so a reader knows the trace is
+   partial, is a v15/Stage 5 decision.
+2. **Where events are stored.** v14 keeps them on the run result in memory; the durable telemetry
+   store and replay are Stage 5 (v17/v18). The schema is fixed now so that store is a
+   straightforward mapping.
+3. **The in-VM agent boundary.** The agent that emits real events runs inside the untrusted VM;
+   how it ships events out without trusting them is a v16 security question, deferred with a
+   reason rather than guessed at.

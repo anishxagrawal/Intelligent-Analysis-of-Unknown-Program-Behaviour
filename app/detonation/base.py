@@ -23,6 +23,7 @@ from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
 
 from app.domain.enums import RunOutcome
+from app.telemetry.event import Event
 from app.triage.profile import DetonationProfile
 
 #: An empty telemetry mapping a caller cannot mutate. Until Stage 4's sensors
@@ -71,7 +72,14 @@ class DetonationResult:
     error: str | None = None
     artifacts: tuple[Artifact, ...] = ()
 
-    #: Raw sensor output. Empty until Stage 4; present now so the shape is fixed.
+    #: The behavioural events the sensors recorded, in the shared schema. Empty for
+    #: a run that did nothing - which is what ``no_activity_observed`` is derived
+    #: from - and, for now, populated only by the synthetic harness until a real
+    #: in-VM sensor exists.
+    events: tuple[Event, ...] = ()
+
+    #: Coarse sensor summary kept for shape stability; the events above are the
+    #: real telemetry. Retained so nothing that reads it needs to change.
     telemetry: Mapping[str, Any] = field(default_factory=lambda: _NO_TELEMETRY)
 
 

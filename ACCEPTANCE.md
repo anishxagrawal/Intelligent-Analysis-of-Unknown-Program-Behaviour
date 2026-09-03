@@ -685,3 +685,38 @@ needs a labelled corpus this project does not have yet; and it is not a verdict,
 software that only runs for a real user produces the same signal. The calibrated evasion
 probability, with a reliability curve, is Stage 6 (v22b); v12c is the honest form until the data
 to calibrate one exists.
+
+---
+
+# Stage 4 — Analysis Environment
+
+The environment a sample runs in, and the sensors that observe it. Criteria continue from AC-54;
+the plan is `docs/plans/stage-4-analysis-environment.md`.
+
+## v14 — Event schema and harness
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-55 | Behavioural events conform to a single versioned, schema-validated event schema, across all five sensors, with no verdict vocabulary | `tests/unit/test_event_schema.py`, `tests/unit/test_synthetic_telemetry.py` | done |
+
+### What "v14 complete" means
+
+The system's most important interface exists and is fixed. `Event` is a versioned,
+schema-validated behavioural record - sensor, action, timestamp relative to run start, actor,
+target, and sensor-specific details - normalised so a process creation and a registry write have
+the same shape. It is descriptive: it records what happened and carries no judgement, because it
+is the evidence Stage 6 reasons over. A synthetic harness produces schema-valid traces across all
+five sensors, so collection, feature extraction, the behaviour graph and the report can be built
+and tested before a real sensor - which lives inside the analysis VM - exists. `DetonationResult`
+carries events, so a run's telemetry has its final shape from the first commit.
+
+What v14 deliberately does not do:
+
+**No real sensor.** Events come from the synthetic harness. The in-VM agent that produces real
+telemetry runs inside the untrusted VM and ships later, unverified, where a hypervisor exists.
+
+**No durable store.** Events live on the run result in memory; the telemetry store and replay are
+Stage 5. The schema is fixed now precisely so that store is a straightforward mapping.
+
+**No simulated internet, no real knobs.** Fake DNS/HTTP/TLS responders are v15; making the DEP
+knobs actually change the environment is v16. v14 is the shape those will produce.

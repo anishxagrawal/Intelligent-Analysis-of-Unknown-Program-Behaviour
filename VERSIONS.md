@@ -420,6 +420,39 @@ curve - is Stage 6 (v22b); this is the honest form until the data to calibrate i
 
 ---
 
+## Stage 4 — version summary
+
+The plan is `docs/plans/stage-4-analysis-environment.md`. The real sensors live inside an
+analysis VM this machine cannot yet run, so - as with Stage 3 - the schema and logic are built
+against a synthetic harness now, and the in-VM agent ships later, unverified. v14 comes ahead of
+Stage 3's real hypervisor provider (v13) on purpose: a real VM can observe nothing until the
+schema and sensors it emits into exist, so the schema is first.
+
+| Version | Name | Difficulty | Estimate | What exists at the end | Status |
+|---|---|---|---|---|---|
+| **v14** | Event schema and harness | Moderate | 2-3 days | The versioned, validated event schema across all five sensors, and a synthetic harness that produces it | done |
+| **v15** | Simulated internet | Moderate | 2-3 days | Fake DNS/HTTP/TLS responders producing network events | pending |
+| **v16** | Sensors and evasion knobs | **Hard** | 4-5 days | The DEP knobs made real and the in-VM sensor agent, shipped unverified | pending |
+
+### v14 — Event schema and harness
+
+**Goal:** the interface everything downstream depends on, producible before a real sensor exists.
+
+**Delivers**
+- `Event`: a versioned, schema-validated behavioural event - sensor, action, timestamp relative
+  to run start, actor, target, sensor-specific details. Frozen, total and descriptive: no
+  verdict, no score
+- `EventSensor`: the five sensors, named on every event so a gap in one is visible
+- A synthetic sensor harness producing schema-valid traces across all sensors, plus an explicit
+  empty trace - the honest input behind `no_activity_observed`
+- `DetonationResult` carries events, so a run's telemetry has its final shape from the start
+
+**The boundary this version defends:** the event schema records what happened and never what it
+means. It is the evidence later stages reason over, and evidence that pre-judges itself is not
+evidence.
+
+---
+
 ## Beyond Stage 1
 
 ```
