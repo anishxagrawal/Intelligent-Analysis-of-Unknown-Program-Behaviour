@@ -490,6 +490,34 @@ built and tested here.
 
 ---
 
+## Stage 5 — version summary
+
+The plan is `docs/plans/stage-5-data-collection.md`. This stage turns the several event sources a
+run produces into one clean stream, and - in v18 - stores it so analysis can be replayed over
+history without a VM. Replay is the property that decouples expensive detonation from cheap,
+repeatable analysis.
+
+| Version | Name | Difficulty | Estimate | What exists at the end | Status |
+|---|---|---|---|---|---|
+| **v17** | Normalisation | Moderate | 2-3 days | Many event sources merged into one ordered, deduplicated, bounded stream, with what that cost recorded | done |
+| **v18** | Telemetry store and replay | **Hard** | 3-4 days | A durable store of normalised traces, and replay over recorded runs without a VM | pending |
+
+### v17 — Normalisation
+
+**Goal:** turn the several event sources a run produces into the single clean stream every later
+stage reads.
+
+**Delivers**
+- `normalise_events`: merge the sensor agent, the simulated internet and the run's own events into
+  one deterministic timeline, ordered independently of which source reported first
+- Exact-duplicate collapse with the count kept - two sensors reporting one event is one event
+- A volume bound, with the number dropped recorded and the trace marked truncated
+
+**The boundary this version defends:** normalisation adds order and removes duplicates; it adds no
+opinion, and never hides what it collapsed or capped.
+
+---
+
 ## Beyond Stage 1
 
 ```

@@ -775,3 +775,35 @@ actually hooks a live OS to produce those lines needs a guest to run in and ship
 the spec is explicit, but actually advancing a guest's clock or masking its VM tells is the real
 provider's job (v13, unverified here). The `network` and `fake_user` knobs are the ones made real
 in this environment now.
+
+---
+
+# Stage 5 — Data Collection and Normalisation
+
+Turning a run's several event sources into one clean, replayable stream. Criteria continue from
+AC-58; the plan is `docs/plans/stage-5-data-collection.md`.
+
+## v17 — Normalisation
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-59 | A run's event sources are merged into one deterministically ordered, deduplicated stream, with duplicates counted rather than silently dropped | `tests/unit/test_normalise.py` | done |
+| AC-60 | The normalised stream is volume-bounded; a stream over the cap records how many events were dropped and is marked truncated | `tests/unit/test_normalise.py` | done |
+
+### What "v17 complete" means
+
+A run produces events from several places at once - the sensor agent, the simulated internet, the
+orchestrator - interleaved and sometimes double-reported. `normalise_events` merges them into one
+deterministic timeline, ordered independently of which source reported first, collapses exact
+duplicates while keeping the count, and bounds the volume so a chatty or hostile sample cannot
+swamp the collector. Every collapse and every drop is recorded on the trace, so a reader can tell
+a complete stream from one that was deduplicated or capped.
+
+What v17 deliberately does not do:
+
+**It does not persist.** The normalised trace is in memory; the durable store and replay are v18.
+The stream's shape is fixed now so that store is a straightforward mapping.
+
+**It does not enrich.** Context enrichment - threat-intel matches and the like - needs external
+data and is deferred to its own version rather than half-built. Normalisation orders and
+deduplicates; it adds no opinion.
