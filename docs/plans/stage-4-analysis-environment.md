@@ -1,6 +1,6 @@
 # Stage 4 — Analysis Environment: plan
 
-Status: v14 built and green; v15 onward proposed. Stages 1–2 complete; Stage 3 (v11–v12c) built.
+Status: v14 and v15 built and green; v16 proposed. Stages 1–2 complete; Stage 3 (v11–v12c) built.
 
 This plan continues the method from the earlier stages: each version is a coherent block,
 delivered as a vertical slice, ending green; protocols and schemas are versioned from their
@@ -49,7 +49,7 @@ their names are fixed now so the two cannot drift.
 | Version | Name | Difficulty | Estimate | What exists at the end | Status |
 |---|---|---|---|---|---|
 | **v14** | Event schema and harness | Moderate | 2-3 days | The versioned, validated event schema across all five sensors, and a synthetic harness that produces it | done |
-| **v15** | Simulated internet | Moderate | 2-3 days | Fake DNS/HTTP/TLS responders producing network events, testable with a local harness | pending |
+| **v15** | Simulated internet | Moderate | 2-3 days | Fake DNS/HTTP/TLS responders producing network events, testable with a local harness | done |
 | **v16** | Sensors and evasion knobs | **Hard** | 4-5 days | The DEP knobs made real (clock, VM tells, fake user, network) and the in-VM sensor agent (shipped unverified) | pending |
 
 ### v14 — Event schema and harness
@@ -69,6 +69,22 @@ sensor exists, so Stages 5 and 6 can be built and tested now.
 **The boundary this version defends:** the schema records what happened and never what it means.
 It is the evidence later stages reason over, and evidence that pre-judges itself is not evidence.
 
+### v15 — Simulated internet
+
+**Goal:** make a sample's network behaviour visible without a real network, by answering it.
+
+**Delivers**
+- `SimulatedInternet`: fake DNS, HTTP and TLS that resolve every name to a sink, accept every
+  connection and return plausible responses, so a beacon proceeds and reveals its protocol
+- Every interaction recorded as a network `Event`, answered or not - a refused beacon is still
+  evidence - so the behaviour is captured either way
+- A reachability switch: answering everything, or refusing while still recording the attempt.
+  That switch is the `network` knob the Differential Evasion Probe flips
+
+**The boundary this version defends:** answering a request describes what the sample did; whether
+that behaviour is harmful is Stage 6's question. Nothing here is a verdict, and no packet leaves
+the host - every "answer" points at a sink the host never routes to.
+
 ## 4. Acceptance criteria
 
 Continuing from AC-54.
@@ -76,6 +92,7 @@ Continuing from AC-54.
 | ID | Requirement |
 |---|---|
 | AC-55 | Behavioural events conform to a single versioned, schema-validated event schema, across all five sensors, with no verdict vocabulary |
+| AC-56 | The simulated internet answers DNS, HTTP and TLS to make a beacon proceed, and records every interaction as a network event, answered or not |
 
 ## 5. Open questions to settle before v15
 

@@ -431,7 +431,7 @@ schema and sensors it emits into exist, so the schema is first.
 | Version | Name | Difficulty | Estimate | What exists at the end | Status |
 |---|---|---|---|---|---|
 | **v14** | Event schema and harness | Moderate | 2-3 days | The versioned, validated event schema across all five sensors, and a synthetic harness that produces it | done |
-| **v15** | Simulated internet | Moderate | 2-3 days | Fake DNS/HTTP/TLS responders producing network events | pending |
+| **v15** | Simulated internet | Moderate | 2-3 days | Fake DNS/HTTP/TLS responders producing network events | done |
 | **v16** | Sensors and evasion knobs | **Hard** | 4-5 days | The DEP knobs made real and the in-VM sensor agent, shipped unverified | pending |
 
 ### v14 — Event schema and harness
@@ -450,6 +450,22 @@ schema and sensors it emits into exist, so the schema is first.
 **The boundary this version defends:** the event schema records what happened and never what it
 means. It is the evidence later stages reason over, and evidence that pre-judges itself is not
 evidence.
+
+### v15 — Simulated internet
+
+**Goal:** make a sample's network behaviour visible without a real network - by answering it.
+
+**Delivers**
+- `SimulatedInternet`: fake DNS, HTTP and TLS that resolve every name to a sink, accept every
+  connection and return plausible responses, so a beacon proceeds and reveals its protocol
+- Every interaction recorded as a network event, answered or not - a refused beacon is still
+  evidence - so the behaviour is captured either way
+- A reachability switch that is the `network` knob the Differential Evasion Probe flips: a sample
+  silent until its server answers wakes when this is made reachable
+
+**The boundary this version defends:** answering a request describes what the sample did; whether
+that is harmful is Stage 6's question. No packet leaves the host - every answer points at a sink
+it never routes to.
 
 ---
 

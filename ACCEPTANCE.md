@@ -720,3 +720,28 @@ Stage 5. The schema is fixed now precisely so that store is a straightforward ma
 
 **No simulated internet, no real knobs.** Fake DNS/HTTP/TLS responders are v15; making the DEP
 knobs actually change the environment is v16. v14 is the shape those will produce.
+
+## v15 — Simulated internet
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-56 | The simulated internet answers DNS, HTTP and TLS to make a beacon proceed, and records every interaction as a network event, answered or not | `tests/unit/test_simulated_internet.py` | done |
+
+### What "v15 complete" means
+
+A sample that talks to a command server does nothing revealing when the network is dead. The
+simulated internet answers instead: it resolves every name to a sink the host never routes to,
+accepts every connection, and returns a generic success, so a beacon proceeds and its protocol
+becomes visible - without a packet leaving the host. Every interaction is recorded as a network
+`Event`, whether or not it was answered, because a refused beacon is still evidence. Reachability
+is a switch, and that switch is the `network` knob the Differential Evasion Probe flips.
+
+What v15 deliberately does not do:
+
+**It is not wired to real traffic.** The responders are exercised directly by a harness; a real
+sample's packets are routed to them only inside the analysis VM, which is v16. v15 is the
+responder logic and the network telemetry it produces.
+
+**It answers, it does not judge.** Resolving a name and returning a status describe what the
+sample did. Whether beaconing to `evil.example` is malicious is Stage 6's question, decided from
+the events, not asserted here.
