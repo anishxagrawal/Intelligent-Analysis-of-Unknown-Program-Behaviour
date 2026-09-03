@@ -126,6 +126,16 @@ class Settings(BaseSettings):
             "comfortably exceed the effective timeout, or a healthy run loses its job mid-run."
         ),
     )
+    evasion_probe_enabled: bool = Field(
+        default=True,
+        description=(
+            "Run the Differential Evasion Probe when a detonation observes no activity: "
+            "re-detonate one environmental knob at a time to measure whether the silence is a "
+            "sample hiding. Off is a valid choice - the probe multiplies machine time on silent "
+            "samples - and it never changes the run's outcome, so disabling it loses a "
+            "measurement, not a result."
+        ),
+    )
 
     # -- Static triage (Stage 2) ------------------------------------------
     triage_enabled: bool = Field(

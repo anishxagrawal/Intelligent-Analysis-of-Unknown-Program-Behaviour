@@ -336,7 +336,7 @@ ships marked unverified.
 |---|---|---|---|---|---|
 | **v11** | Detonation lifecycle | Moderate | 2-3 days | `RunRecord`, a `SandboxProvider` protocol, a fake provider, and a service that acquires-clean → applies the profile → runs → destroys, with destroy guaranteed | done |
 | **v12** | Scheduling and outcomes | **Hard** | 3-4 days | A detonation worker on the existing queue; timeout enforcement; each run one `RunOutcome`; silence recorded honestly | done |
-| **v12b** | Differential Evasion Probe | **Hard** | 3-4 days | On silence, a bounded one-knob-at-a-time re-detonation campaign — the novelty's first half | pending |
+| **v12b** | Differential Evasion Probe | **Hard** | 3-4 days | On silence, a bounded one-knob-at-a-time re-detonation campaign — the novelty's first half | done |
 | **v13** | Real hypervisor provider | Moderate | 2-3 days | A concrete provider behind the v11 protocol, shipped unverified | pending |
 
 ### v11 — Detonation lifecycle
@@ -377,6 +377,28 @@ becomes real - most importantly, silence is finished honestly.
 **The boundary this version defends:** a job reaches `finished` only through a real run, and a
 run that observed nothing finishes it as `no_activity_observed` - never as clean, never as a
 job quietly marked done.
+
+### v12b — Differential Evasion Probe
+
+**Goal:** the project's novelty, made concrete. When a run goes silent, measure whether the
+silence is a sample hiding - and from what - rather than leaving it a blank that rounds to safe.
+
+**Delivers**
+- An `Environment` of evasion knobs - clock, VM tells, fake user, network - and a probe that,
+  on `no_activity_observed` only, re-runs the sample flipping **exactly one knob at a time**
+  against the silent baseline. Behaviour that appears is attributable to that one change
+- `EvasionCampaign`: the per-knob deltas and `woke_under` - the set of knobs that woke the
+  sample, which is "what it was checking for" in raw form. Insert-only, keyed to the silent run
+- Each child run gets its own clean machine, and the campaign is bounded by a run cap, because a
+  one-at-a-time grid multiplies machine time and fires on every silent sample
+- Wired into the worker, best-effort and after the job is finished, gated on
+  `evasion_probe_enabled`
+
+**The boundary this version defends:** the probe produces a *measurement*, never a verdict, and
+it never rewrites the parent run's outcome. A sample that woke under a faked user is still
+recorded as having done nothing in a plain sandbox; the campaign says how likely that silence
+was a sample hiding, and from what. Calibrating that into an evasion signal is Stage 6 (v22b);
+v12b records the evidence it will calibrate.
 
 ---
 

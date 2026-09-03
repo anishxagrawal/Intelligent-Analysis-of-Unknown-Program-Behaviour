@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.detonation.base import DetonationResult
 from app.domain.enums import RunOutcome
-from app.domain.models import Job, RunRecord
+from app.domain.models import EvasionCampaign, Job, RunRecord
 from app.triage.profile import DetonationProfile
 
 
@@ -93,3 +93,26 @@ async def outcome_counts(session: AsyncSession) -> dict[RunOutcome, int]:
     for outcome, total in rows:
         counts[outcome] = total
     return counts
+
+
+async def campaign_for_run(
+    session: AsyncSession, parent_run_id: uuid.UUID
+) -> EvasionCampaign | None:
+    """The most recent evasion campaign for a silent run, or ``None``."""
+    statement = (
+        select(EvasionCampaign)
+        .where(EvasionCampaign.parent_run_id == parent_run_id)
+        .order_by(EvasionCampaign.created_at.desc(), EvasionCampaign.id.desc())
+        .limit(1)
+    )
+    return (await session.execute(statement)).scalars().first()
+
+
+async def campaigns_for_sample(session: AsyncSession, sha256: str) -> list[EvasionCampaign]:
+    """Every evasion campaign ever run for these bytes, newest first."""
+    statement = (
+        select(EvasionCampaign)
+        .where(EvasionCampaign.sample_sha256 == sha256)
+        .order_by(EvasionCampaign.created_at.desc(), EvasionCampaign.id.desc())
+    )
+    return list((await session.execute(statement)).scalars().all())

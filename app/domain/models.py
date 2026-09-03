@@ -498,3 +498,63 @@ class RunRecord(Base):
             f"<RunRecord job={self.job_id} sample={self.sample_sha256[:12]}... "
             f"outcome={self.outcome.value} provider={self.provider}>"
         )
+
+
+class EvasionCampaign(Base):
+    """A differential re-detonation of a sample that went silent.
+
+    When a run reaches ``no_activity_observed``, the Differential Evasion Probe
+    re-runs the sample under changed conditions, one environmental knob at a time,
+    against the silent baseline. This row records what happened: which knobs were
+    tried, what each produced, and - the answer the probe exists to give - which
+    of them woke the sample up. That last set is "what the sample was checking
+    for".
+
+    It is a *measurement*, not a verdict, and it never rewrites the parent run's
+    outcome. A sample that woke under a faked user is still recorded as having done
+    nothing in the plain sandbox; the campaign says how likely that silence was a
+    sample hiding, and from what. Turning this into a calibrated evasion signal is
+    Stage 6 (v22b); this records the evidence it will calibrate.
+    """
+
+    __tablename__ = "evasion_campaigns"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+
+    #: The silent run this campaign investigates. One campaign per silent run.
+    parent_run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("run_records.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    sample_sha256: Mapped[str] = mapped_column(
+        String(SHA256_LENGTH),
+        ForeignKey("samples.sha256", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+
+    #: The knobs varied, one per child run, in the order they were tried.
+    knobs_tried: Mapped[list[str]] = mapped_column(
+        ARRAY(String(32)), nullable=False, default=list
+    )
+
+    #: One entry per child run: the knob flipped, the outcome, and whether the
+    #: sample showed activity under it. The per-knob delta the probe measures.
+    results: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+
+    #: The knobs whose flip induced behaviour - the trigger profile, in raw form.
+    #: Empty means the sample stayed silent under every change: genuinely inert, as
+    #: far as these knobs can tell.
+    woke_under: Mapped[list[str]] = mapped_column(
+        ARRAY(String(32)), nullable=False, default=list
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False, index=True
+    )
+    app_version: Mapped[str] = mapped_column(String(32), default=APP_VERSION, nullable=False)
+
+    def __repr__(self) -> str:
+        return (
+            f"<EvasionCampaign sample={self.sample_sha256[:12]}... "
+            f"tried={len(self.knobs_tried)} woke_under={self.woke_under}>"
+        )

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
 
@@ -74,6 +75,52 @@ class DetonationResult:
     telemetry: Mapping[str, Any] = field(default_factory=lambda: _NO_TELEMETRY)
 
 
+class EvasionKnob(StrEnum):
+    """One environmental variable the Differential Evasion Probe can change.
+
+    Each is a thing evasive malware checks before deciding whether it is being
+    watched. The probe flips exactly one at a time against a silent baseline, so a
+    sample that wakes up names the knob it reacted to - which is "what it was
+    checking for". The environment (Stage 4) makes each of these independently
+    controllable; here they are the vocabulary the campaign varies.
+    """
+
+    #: Accelerate the clock and skip long sleeps a sample uses to outlast the run.
+    CLOCK = "clock"
+    #: Mask virtual-machine artifacts - CPUID, registry keys, driver names, MACs.
+    VM_TELLS = "vm_tells"
+    #: Simulate mouse and keyboard activity, so a sample waiting for a human acts.
+    FAKE_USER = "fake_user"
+    #: Provide a reachable (simulated) network, so a sample that pings home acts.
+    NETWORK = "network"
+
+
+@dataclass(frozen=True, slots=True)
+class Environment:
+    """The set of evasion knobs active for one run.
+
+    The baseline is empty - a plain sandbox, the config that produced silence. A
+    probe run flips exactly one knob, which is the whole design: if behaviour
+    appears, it is attributable to that single change and to nothing else.
+    """
+
+    knobs: frozenset[EvasionKnob] = frozenset()
+
+    @classmethod
+    def baseline(cls) -> Environment:
+        return cls()
+
+    def with_knob(self, knob: EvasionKnob) -> Environment:
+        """The baseline with exactly one knob flipped on."""
+        return Environment(frozenset({knob}))
+
+    def has(self, knob: EvasionKnob) -> bool:
+        return knob in self.knobs
+
+    def as_list(self) -> list[str]:
+        return sorted(knob.value for knob in self.knobs)
+
+
 @runtime_checkable
 class Machine(Protocol):
     """An opaque handle to an acquired analysis machine.
@@ -110,8 +157,18 @@ class SandboxProvider(Protocol):
         """Configure ``machine`` per the Stage 2 detonation profile."""
         ...
 
-    def run(self, machine: Machine, *, timeout_seconds: float) -> DetonationResult:
-        """Run the sample and return what was observed, or time out."""
+    def run(
+        self,
+        machine: Machine,
+        *,
+        timeout_seconds: float,
+        environment: Environment | None = None,
+    ) -> DetonationResult:
+        """Run the sample in ``environment`` and return what was observed, or time out.
+
+        ``environment`` selects which evasion knobs are active; ``None`` means the
+        baseline the Differential Evasion Probe varies from.
+        """
         ...
 
     def destroy(self, machine: Machine) -> None:

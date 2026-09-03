@@ -16,9 +16,11 @@ import uuid
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.detonation.base import EvasionKnob
+from app.detonation.evasion import EvasionProbe
 from app.detonation.fake import FakeProvider, ScriptedOutcome
 from app.detonation.service import DetonationService
-from app.detonation.store import outcome_counts, runs_for_sample
+from app.detonation.store import campaigns_for_sample, outcome_counts, runs_for_sample
 from app.domain.enums import JobStatus, RunOutcome
 from app.domain.models import Job, Sample
 from app.filetypes.base import FileType
@@ -159,6 +161,48 @@ class TestDistribution:
         assert counts[RunOutcome.NO_ACTIVITY_OBSERVED] == 1
         assert counts[RunOutcome.COMPLETED] == 0
         assert job_id  # (used above)
+
+
+class TestEvasionProbe:
+    async def test_a_silent_run_triggers_a_probe_that_names_the_trigger(
+        self, session: AsyncSession, sessionmaker: async_sessionmaker[AsyncSession]
+    ) -> None:
+        """A run that goes silent is probed; the campaign is stored beside it."""
+        job_id = await _queued_job(sessionmaker)
+        # Silent at baseline, wakes only when a fake user is present.
+        provider = FakeProvider(wakes_on={EvasionKnob.FAKE_USER})
+        detonation = DetonationService(session=session, provider=provider)
+        probe = EvasionProbe(session=session, provider=provider)
+        worker = DetonationWorker(
+            DatabaseJobQueue(session), session=session, detonation=detonation, probe=probe
+        )
+
+        await worker.process_one()
+
+        job = await _job(sessionmaker, job_id)
+        # The job's outcome is the honest baseline; the probe does not overturn it.
+        assert job.run_outcome is RunOutcome.NO_ACTIVITY_OBSERVED
+        async with sessionmaker() as verify:
+            campaigns = await campaigns_for_sample(verify, DIGEST)
+        assert len(campaigns) == 1
+        assert campaigns[0].woke_under == ["fake_user"]
+
+    async def test_a_run_that_did_something_is_not_probed(
+        self, session: AsyncSession, sessionmaker: async_sessionmaker[AsyncSession]
+    ) -> None:
+        job_id = await _queued_job(sessionmaker)
+        provider = FakeProvider(ScriptedOutcome.completed())
+        detonation = DetonationService(session=session, provider=provider)
+        probe = EvasionProbe(session=session, provider=provider)
+        worker = DetonationWorker(
+            DatabaseJobQueue(session), session=session, detonation=detonation, probe=probe
+        )
+
+        await worker.process_one()
+
+        async with sessionmaker() as verify:
+            assert await campaigns_for_sample(verify, DIGEST) == []
+        assert job_id  # used above
 
 
 class TestProfile:

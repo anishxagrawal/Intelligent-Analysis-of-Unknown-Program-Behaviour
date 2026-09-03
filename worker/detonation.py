@@ -36,9 +36,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings, get_settings
 from app.db.session import create_engine, create_sessionmaker
 from app.detonation.base import SandboxProvider
+from app.detonation.evasion import EvasionProbe
 from app.detonation.fake import FakeProvider
 from app.detonation.service import DetonationService
-from app.domain.models import Job, Sample
+from app.domain.enums import RunOutcome
+from app.domain.models import Job, RunRecord, Sample
 from app.logging import configure_logging, get_logger
 from app.queue.base import JobQueue, Lease, LeaseLostError
 from app.queue.database import DatabaseJobQueue
@@ -82,6 +84,7 @@ class DetonationWorker:
         *,
         session: AsyncSession,
         detonation: DetonationService,
+        probe: EvasionProbe | None = None,
         worker_id: str | None = None,
         lease_seconds: int = 300,
         poll_interval_seconds: float = 2.0,
@@ -90,6 +93,7 @@ class DetonationWorker:
         self._queue = queue
         self._session = session
         self._detonation = detonation
+        self._probe = probe
         self._lease_seconds = lease_seconds
         self._poll_interval_seconds = poll_interval_seconds
 
@@ -136,6 +140,30 @@ class DetonationWorker:
                 "lease lost before completing; another worker now owns the job",
                 extra={"job_id": str(job_id), "worker_id": self.worker_id},
             )
+            return
+
+        await self._maybe_probe(record, profile)
+
+    async def _maybe_probe(self, record: RunRecord, profile: DetonationProfile) -> None:
+        """Measure the silence, if the run was silent and probing is on.
+
+        Best-effort and after the job is already finished: the campaign is
+        evidence attached to the run, and a probe that fails leaves the silent run
+        standing on its own rather than undoing a completed job. It never changes
+        the run's outcome.
+        """
+        if self._probe is None or record.outcome is not RunOutcome.NO_ACTIVITY_OBSERVED:
+            return
+        try:
+            campaign = await self._probe.probe(record, profile)
+            if campaign is not None:
+                await self._session.commit()
+        except Exception:
+            await self._session.rollback()
+            logger.exception(
+                "evasion probe failed; the silent run stands on its own",
+                extra={"job_id": str(record.job_id), "worker_id": self.worker_id},
+            )
 
     async def run_forever(self) -> None:
         """Poll until cancelled, the same shape as the triage worker."""
@@ -170,15 +198,26 @@ async def main(settings: Settings | None = None) -> None:
     sessionmaker = create_sessionmaker(engine)
     try:
         async with sessionmaker() as session:
+            provider = build_provider(settings)
             detonation = DetonationService(
                 session=session,
-                provider=build_provider(settings),
+                provider=provider,
                 base_timeout_seconds=settings.detonation_timeout_seconds,
+            )
+            probe = (
+                EvasionProbe(
+                    session=session,
+                    provider=provider,
+                    base_timeout_seconds=settings.detonation_timeout_seconds,
+                )
+                if settings.evasion_probe_enabled
+                else None
             )
             worker = DetonationWorker(
                 DatabaseJobQueue(session),
                 session=session,
                 detonation=detonation,
+                probe=probe,
                 lease_seconds=settings.job_lease_seconds,
                 poll_interval_seconds=settings.worker_poll_seconds,
             )

@@ -627,3 +627,41 @@ long enough to approach the lease, a heartbeat during the run is the next additi
 **Only one worker is wired to run.** `DetonationWorker` exists and is tested, but which worker a
 deployment runs - triage, detonation, or both - is left until Stage 4 gives the two a reason to
 scale apart. The plan records this as an open question rather than settling it early.
+
+## v12b — Differential Evasion Probe
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-50 | On `no_activity_observed`, a bounded one-knob-at-a-time campaign runs; other outcomes are not probed | `tests/unit/test_evasion.py`, `tests/integration/test_evasion_probe.py` | done |
+| AC-51 | A knob-gated sample wakes only under its knob; an inert sample stays silent across the grid | `tests/integration/test_evasion_probe.py` | done |
+| AC-52 | Each probe child run gets its own clean machine; children never contaminate one another | `tests/integration/test_evasion_probe.py` | done |
+
+### What "v12b complete" means
+
+This is the project's novelty, built and tested end to end against the fake. When a run reaches
+`no_activity_observed`, the Differential Evasion Probe re-runs the sample one environmental knob
+at a time - clock, VM tells, fake user, network - against the silent baseline. Behaviour that
+appears under a single flipped knob is attributable to that one change, so the probe records not
+just *that* the sample was hiding but *what it was checking for*: the `woke_under` set on the
+`EvasionCampaign`. Each child run acquires its own clean machine and the campaign is bounded by a
+run cap, so the cost is paid only on silent samples and never leaks between runs.
+
+The boundary is the point: the probe is a measurement, not a verdict, and it never rewrites the
+parent run's outcome. A sample that woke under a faked user is still recorded as having done
+nothing in a plain sandbox - the campaign sits beside that honest silence and explains it.
+
+What v12b deliberately does not do:
+
+**It does not produce a calibrated number.** `woke_under` is the raw trigger set; turning it and
+the per-knob deltas into a calibrated evasion signal - honest against a labelled corpus, with a
+reliability curve - is Stage 6 (v22b). Emitting a probability here, before it can be calibrated,
+would be the false precision the project argues against.
+
+**The knobs are simulated.** The fake decides activity from which knob the environment flips; a
+real environment that actually accelerates a clock, masks VM artifacts, fakes a user and answers
+the network is Stage 4 (v16), against a real machine. The knob *names* are fixed now so the two
+cannot drift.
+
+**It does not re-probe automatically.** A campaign runs once, when a run first goes silent.
+Re-probing an old silent run under an improved knob set is a scheduling concern, deferred with a
+reason rather than half-built.

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.detonation.base import (
     DetonationResult,
+    Environment,
     SandboxProvider,
     derive_outcome,
 )
@@ -44,6 +45,7 @@ def run_detonation(
     profile: DetonationProfile,
     *,
     timeout_seconds: float,
+    environment: Environment | None = None,
 ) -> DetonationResult:
     """Run the sample on a clean machine and return what was observed.
 
@@ -52,11 +54,16 @@ def run_detonation(
     so it happens on success, on a failed ``apply_profile`` or ``run``, on a
     timeout, and on a cancellation - which is the whole point. If a step raises,
     the exception propagates after the machine is gone, for the caller to record.
+
+    ``environment`` selects the evasion knobs for this run; the default baseline is
+    what a first, ordinary detonation uses, and the probe varies from it.
     """
     machine = provider.acquire_clean()
     try:
         provider.apply_profile(machine, profile)
-        return provider.run(machine, timeout_seconds=timeout_seconds)
+        return provider.run(
+            machine, timeout_seconds=timeout_seconds, environment=environment
+        )
     finally:
         provider.destroy(machine)
 
