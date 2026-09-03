@@ -432,7 +432,7 @@ schema and sensors it emits into exist, so the schema is first.
 |---|---|---|---|---|---|
 | **v14** | Event schema and harness | Moderate | 2-3 days | The versioned, validated event schema across all five sensors, and a synthetic harness that produces it | done |
 | **v15** | Simulated internet | Moderate | 2-3 days | Fake DNS/HTTP/TLS responders producing network events | done |
-| **v16** | Sensors and evasion knobs | **Hard** | 4-5 days | The DEP knobs made real and the in-VM sensor agent, shipped unverified | pending |
+| **v16** | Sensors and evasion knobs | **Hard** | 4-5 days | The DEP knobs made concrete (network + fake_user real; clock/VM-tells recorded for a real provider) and the sensor agent's contract + defensive parser | done (real-VM parts unverified) |
 
 ### v14 — Event schema and harness
 
@@ -466,6 +466,27 @@ evidence.
 **The boundary this version defends:** answering a request describes what the sample did; whether
 that is harmful is Stage 6's question. No packet leaves the host - every answer points at a sink
 it never routes to.
+
+### v16 — Sensors and evasion knobs
+
+**Goal:** the DEP knobs become a concrete environment, and the untrusted sensor agent's output is
+parsed safely.
+
+**Delivers**
+- `EnvironmentSpec`: a knob set turned into definite settings that a run records in words.
+  `network` drives the v15 simulated internet and `fake_user` drives a fixed input script - both
+  real and tested; `clock` and `vm_tells` are recorded for a real provider to enforce in the guest
+- The sensor agent's output contract (one JSON event per line, shared schema) and a **defensive
+  parser**: the agent runs beside the malware, so its output is hostile input - malformed lines
+  are counted and skipped, a flood is capped and marked truncated, and the collector never crashes
+
+**The boundary this version defends:** the agent's output crosses a trust boundary out of the
+untrusted guest and is treated as hostile input, not trusted telemetry. The environment describes
+the conditions a run was given and forms no opinion about the sample.
+
+**Unverified here:** the real guest agent that hooks a live OS, and the actual enforcement of the
+`clock` and `vm_tells` knobs, both need a running VM - the swap-in extensions of the contracts
+built and tested here.
 
 ---
 

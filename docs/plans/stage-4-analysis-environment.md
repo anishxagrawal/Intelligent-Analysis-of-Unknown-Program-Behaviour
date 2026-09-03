@@ -1,6 +1,6 @@
 # Stage 4 — Analysis Environment: plan
 
-Status: v14 and v15 built and green; v16 proposed. Stages 1–2 complete; Stage 3 (v11–v12c) built.
+Status: v14, v15 and v16 built and green (real-VM parts unverified); Stage 4 core complete. Stages 1–2 complete; Stage 3 (v11–v12c) built.
 
 This plan continues the method from the earlier stages: each version is a coherent block,
 delivered as a vertical slice, ending green; protocols and schemas are versioned from their
@@ -50,7 +50,7 @@ their names are fixed now so the two cannot drift.
 |---|---|---|---|---|---|
 | **v14** | Event schema and harness | Moderate | 2-3 days | The versioned, validated event schema across all five sensors, and a synthetic harness that produces it | done |
 | **v15** | Simulated internet | Moderate | 2-3 days | Fake DNS/HTTP/TLS responders producing network events, testable with a local harness | done |
-| **v16** | Sensors and evasion knobs | **Hard** | 4-5 days | The DEP knobs made real (clock, VM tells, fake user, network) and the in-VM sensor agent (shipped unverified) | pending |
+| **v16** | Sensors and evasion knobs | **Hard** | 4-5 days | The DEP knobs made concrete (network + fake_user real and tested; clock/VM-tells recorded for a real provider to enforce), and the sensor agent's output contract + defensive parser (real guest agent unverified) | done (real-VM parts unverified) |
 
 ### v14 — Event schema and harness
 
@@ -85,6 +85,29 @@ It is the evidence later stages reason over, and evidence that pre-judges itself
 that behaviour is harmful is Stage 6's question. Nothing here is a verdict, and no packet leaves
 the host - every "answer" points at a sink the host never routes to.
 
+### v16 — Sensors and evasion knobs
+
+**Goal:** the DEP knobs stop being opaque flags and become a concrete environment, and the
+untrusted sensor agent's output is parsed safely.
+
+**Delivers**
+- `EnvironmentSpec`: a knob set turned into definite settings, with `describe` listing the active
+  ones in words for the run record. `network` drives the v15 simulated internet and `fake_user`
+  drives a fixed input script - both real and tested; `clock` and `vm_tells` are recorded for a
+  real provider to enforce inside the guest (that enforcement ships unverified)
+- The sensor agent's **output contract** (one JSON event per line, in the shared schema) and a
+  **defensive parser**: the agent runs beside the malware, so its output is hostile input - a
+  malformed line is counted and skipped, a flood is capped and marked truncated, and the
+  collector never crashes
+
+**The boundary this version defends:** the agent's output crosses a trust boundary out of the
+untrusted guest, and is treated as hostile input, not trusted telemetry. And the environment
+describes what conditions a run was given; it forms no opinion about the sample.
+
+**Unverified here:** the real guest agent that hooks a live OS to produce events, and the actual
+enforcement of the `clock` and `vm_tells` knobs, both need a running VM. They are the swap-in
+extensions of the contracts built and tested here.
+
 ## 4. Acceptance criteria
 
 Continuing from AC-54.
@@ -93,6 +116,8 @@ Continuing from AC-54.
 |---|---|
 | AC-55 | Behavioural events conform to a single versioned, schema-validated event schema, across all five sensors, with no verdict vocabulary |
 | AC-56 | The simulated internet answers DNS, HTTP and TLS to make a beacon proceed, and records every interaction as a network event, answered or not |
+| AC-57 | Each evasion knob maps to a concrete environment setting; the network knob drives the simulated internet and fake_user drives a fixed input script |
+| AC-58 | Sensor-agent output is parsed defensively: malformed lines are counted and skipped, a flood is capped and marked truncated, and collection never crashes on hostile input |
 
 ## 5. Open questions to settle before v15
 

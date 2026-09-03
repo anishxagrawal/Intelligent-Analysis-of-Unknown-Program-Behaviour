@@ -745,3 +745,33 @@ responder logic and the network telemetry it produces.
 **It answers, it does not judge.** Resolving a name and returning a status describe what the
 sample did. Whether beaconing to `evil.example` is malicious is Stage 6's question, decided from
 the events, not asserted here.
+
+## v16 — Sensors and evasion knobs
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-57 | Each evasion knob maps to a concrete environment setting; the network knob drives the simulated internet and fake_user drives a fixed input script | `tests/unit/test_environment_knobs.py` | done |
+| AC-58 | Sensor-agent output is parsed defensively: malformed lines are counted and skipped, a flood is capped and marked truncated, and collection never crashes on hostile input | `tests/unit/test_agent_output.py` | done |
+
+### What "v16 complete" means
+
+The DEP knobs stop being opaque flags. `EnvironmentSpec` turns a knob set into definite settings
+a run records in words, and two of the four are real and tested end to end: the `network` knob
+drives the v15 simulated internet - flip it and a beacon gets answers, leave it and the network is
+dead - and `fake_user` drives a fixed, deterministic script of user input. The other two, `clock`
+and `vm_tells`, are recorded as settings a real provider must enforce inside the guest.
+
+The sensor agent's output is treated as what it is: hostile input. The agent runs in the same
+machine as the malware, so its output crosses a trust boundary, and the parser is defensive - a
+malformed line is counted and skipped rather than raised, a flood is capped and the trace says it
+was truncated, and collection survives whatever the guest sends.
+
+What v16 deliberately does not do:
+
+**No real guest agent.** The output contract and its parser are built and tested; the agent that
+actually hooks a live OS to produce those lines needs a guest to run in and ships unverified.
+
+**No real clock or VM-artifact enforcement.** These need a hypervisor. The knobs are recorded and
+the spec is explicit, but actually advancing a guest's clock or masking its VM tells is the real
+provider's job (v13, unverified here). The `network` and `fake_user` knobs are the ones made real
+in this environment now.

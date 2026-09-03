@@ -26,8 +26,12 @@ the sample did; whether that behaviour is harmful is Stage 6's question.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from app.telemetry.event import Event, EventSensor
+
+if TYPE_CHECKING:  # pragma: no cover - import only needed for the type checker
+    from app.detonation.base import Environment
 
 #: Every name resolves here when the internet is reachable: a sink address the
 #: real host never routes to, so an "answer" cannot become an actual connection.
@@ -91,6 +95,29 @@ class SimulatedInternet:
         self._http_status = http_status
         self._events: list[Event] = []
         self._clock = 0.0
+
+    @classmethod
+    def for_environment(
+        cls,
+        environment: Environment,
+        *,
+        sinkhole_ip: str = DEFAULT_SINKHOLE_IP,
+        http_status: int = DEFAULT_HTTP_STATUS,
+    ) -> SimulatedInternet:
+        """Build the internet a given run's environment supplies.
+
+        The ``network`` knob is the switch: with it flipped, the internet answers;
+        without it, the baseline, the network is dead and a beacon gets nothing.
+        This is where a Differential Evasion Probe knob becomes a real, observable
+        difference in what the sample can reach.
+        """
+        from app.detonation.base import EvasionKnob
+
+        return cls(
+            reachable=environment.has(EvasionKnob.NETWORK),
+            sinkhole_ip=sinkhole_ip,
+            http_status=http_status,
+        )
 
     @property
     def reachable(self) -> bool:
