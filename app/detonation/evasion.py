@@ -19,8 +19,10 @@ one-at-a-time grid multiplies machine time and this fires on every silent sample
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Protocol
 
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.detonation.base import (
@@ -141,3 +143,98 @@ class EvasionProbe:
             },
         )
         return campaign
+
+
+# ---------------------------------------------------------------------------
+# The evasion signal: the campaign's readable output.
+# ---------------------------------------------------------------------------
+
+#: Version of the signal rules below. Bump it when the ladder or a meaning
+#: changes, so a stored indication stays explicable.
+EVASION_SIGNAL_VERSION = "1"
+
+#: Score at or above which each ordinal band begins, by count of knobs that woke
+#: the sample. Ordinal, and by design not a probability: a calibrated number needs
+#: a labelled corpus, which is Stage 6 (v22b). Until then a count a person can
+#: re-derive by hand is one a person can trust.
+INDICATION_THRESHOLDS: tuple[tuple[int, str], ...] = ((3, "high"), (2, "medium"), (1, "low"))
+
+#: What each knob's reaction says the sample was checking for. This is the trigger
+#: profile in words: a sample that woke only under ``fake_user`` was waiting for a
+#: human, and the report can say so in plain language rather than a knob name.
+TRIGGER_MEANINGS: Mapping[str, str] = {
+    EvasionKnob.CLOCK.value: (
+        "reacts when the clock is advanced or long sleeps are skipped - it was "
+        "waiting out the analysis window"
+    ),
+    EvasionKnob.VM_TELLS.value: (
+        "reacts when virtual-machine artifacts are masked - it was checking "
+        "whether it was running in a sandbox"
+    ),
+    EvasionKnob.FAKE_USER.value: (
+        "reacts when user activity is simulated - it was waiting for a human at "
+        "the keyboard"
+    ),
+    EvasionKnob.NETWORK.value: (
+        "reacts when the network is made reachable - it was waiting to reach a "
+        "server"
+    ),
+}
+
+
+class _CampaignLike(Protocol):
+    """The part of a campaign the signal reads."""
+
+    @property
+    def woke_under(self) -> Sequence[str]: ...
+
+
+class EvasionSignal(BaseModel):
+    """How strongly a silent sample's re-detonation looks like hiding, and from what.
+
+    Ordinal, not a probability, and descriptive rather than a verdict: "this file
+    was checking for a human and a network before it would act" is an observation,
+    not a claim that the file is malware - benign software that only runs when a
+    real user is present looks exactly the same, which is precisely why this stays
+    a description. Turning it into a calibrated evasion probability against a
+    labelled corpus is Stage 6 (v22b); this is the honest form until then.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    signal_version: str
+    indication: str
+    trigger_count: int
+
+    #: One entry per knob that woke the sample: the knob and what its reaction
+    #: says the sample was checking for. Empty means the sample stayed silent under
+    #: every change - inert, as far as these knobs can tell.
+    triggers: list[dict[str, str]]
+
+    @classmethod
+    def from_campaign(cls, campaign: _CampaignLike) -> EvasionSignal:
+        return build_evasion_signal(campaign.woke_under)
+
+
+def build_evasion_signal(woke_under: Sequence[str]) -> EvasionSignal:
+    """Derive the evasion signal from the knobs that woke a silent sample."""
+    triggers = [
+        {
+            "knob": knob,
+            "meaning": TRIGGER_MEANINGS.get(knob, "reacts to this environmental change"),
+        }
+        for knob in woke_under
+    ]
+    return EvasionSignal(
+        signal_version=EVASION_SIGNAL_VERSION,
+        indication=_indication(len(woke_under)),
+        trigger_count=len(woke_under),
+        triggers=triggers,
+    )
+
+
+def _indication(count: int) -> str:
+    for threshold, label in INDICATION_THRESHOLDS:
+        if count >= threshold:
+            return label
+    return "none"

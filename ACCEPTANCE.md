@@ -665,3 +665,23 @@ cannot drift.
 **It does not re-probe automatically.** A campaign runs once, when a run first goes silent.
 Re-probing an old silent run under an improved knob set is a scheduling concern, deferred with a
 reason rather than half-built.
+
+## v12c — Evasion signal
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-54 | A campaign yields an ordinal evasion indication and a trigger profile naming what the sample reacted to, with no verdict vocabulary | `tests/unit/test_evasion_signal.py`, `tests/integration/test_evasion_probe.py` | done |
+
+### What "v12c complete" means
+
+The campaign's raw `woke_under` becomes something a person can read: an ordinal indication -
+`none` to `high`, by how many knobs woke the sample - and a trigger profile that translates each
+knob into what the sample was checking for. "It was waiting for a human at the keyboard and a
+reachable server" is the novelty's output in plain language, derived as a pure function of the
+stored campaign and versioned on its own.
+
+It is ordinal and descriptive on purpose. It is not a probability, because an honest probability
+needs a labelled corpus this project does not have yet; and it is not a verdict, because benign
+software that only runs for a real user produces the same signal. The calibrated evasion
+probability, with a reliability curve, is Stage 6 (v22b); v12c is the honest form until the data
+to calibrate one exists.

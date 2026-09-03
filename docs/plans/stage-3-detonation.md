@@ -1,6 +1,6 @@
 # Stage 3 — Detonation Orchestrator: plan
 
-Status: v11, v12 and v12b built and green; v13 proposed. Stages 1 (v0–v5) and 2 (v6–v10) are complete.
+Status: v11, v12, v12b and v12c built and green; v13 proposed. Stages 1 (v0–v5) and 2 (v6–v10) are complete.
 
 This plan continues the method from `VERSIONS.md` and `docs/plans/stage-2-static-triage.md`:
 each version is a coherent block, delivered as a vertical slice, ending green; protocols are

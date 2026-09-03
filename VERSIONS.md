@@ -337,6 +337,7 @@ ships marked unverified.
 | **v11** | Detonation lifecycle | Moderate | 2-3 days | `RunRecord`, a `SandboxProvider` protocol, a fake provider, and a service that acquires-clean → applies the profile → runs → destroys, with destroy guaranteed | done |
 | **v12** | Scheduling and outcomes | **Hard** | 3-4 days | A detonation worker on the existing queue; timeout enforcement; each run one `RunOutcome`; silence recorded honestly | done |
 | **v12b** | Differential Evasion Probe | **Hard** | 3-4 days | On silence, a bounded one-knob-at-a-time re-detonation campaign — the novelty's first half | done |
+| **v12c** | Evasion signal | Easy-Moderate | 1 day | The campaign's readable output: an ordinal evasion indication and a trigger profile of what the sample reacted to | done |
 | **v13** | Real hypervisor provider | Moderate | 2-3 days | A concrete provider behind the v11 protocol, shipped unverified | pending |
 
 ### v11 — Detonation lifecycle
@@ -399,6 +400,23 @@ it never rewrites the parent run's outcome. A sample that woke under a faked use
 recorded as having done nothing in a plain sandbox; the campaign says how likely that silence
 was a sample hiding, and from what. Calibrating that into an evasion signal is Stage 6 (v22b);
 v12b records the evidence it will calibrate.
+
+### v12c — Evasion signal
+
+**Goal:** make the campaign's finding readable - the novelty's output a person can act on -
+without over-claiming precision the evidence cannot yet support.
+
+**Delivers**
+- `EvasionSignal`: an ordinal indication (`none`/`low`/`medium`/`high`, by how many knobs woke
+  the sample) and a **trigger profile** - each knob that woke it, translated into what the sample
+  was checking for ("it was waiting for a human at the keyboard")
+- Derived from a campaign, so it is a pure function of stored evidence, versioned independently
+
+**The boundary this version defends:** ordinal, never a probability, and descriptive, never a
+verdict. "This file was waiting for a human and a network before it would act" is an observation;
+benign software that only runs for a real user looks the same, which is exactly why it stays a
+description. The calibrated probability - honest against a labelled corpus, with a reliability
+curve - is Stage 6 (v22b); this is the honest form until the data to calibrate it exists.
 
 ---
 

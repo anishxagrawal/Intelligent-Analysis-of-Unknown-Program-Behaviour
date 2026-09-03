@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.detonation.base import EvasionKnob
-from app.detonation.evasion import EvasionProbe
+from app.detonation.evasion import EvasionProbe, EvasionSignal
 from app.detonation.fake import FakeProvider
 from app.domain.enums import RunOutcome
 from app.domain.models import Job, RunRecord, Sample
@@ -163,3 +163,18 @@ class TestProbe:
             reloaded = await verify.get(RunRecord, parent.id)
             assert reloaded is not None
             assert reloaded.outcome is RunOutcome.NO_ACTIVITY_OBSERVED
+
+    async def test_the_campaign_yields_a_readable_evasion_signal(
+        self, session: AsyncSession, sessionmaker: async_sessionmaker[AsyncSession]
+    ) -> None:
+        """The novelty end to end: silence -> probe -> a signal that names the trigger."""
+        parent = await _parent_run(sessionmaker)
+        provider = FakeProvider(wakes_on={EvasionKnob.FAKE_USER})
+        campaign = await EvasionProbe(session=session, provider=provider).probe(parent, _profile())
+        assert campaign is not None
+
+        signal = EvasionSignal.from_campaign(campaign)
+
+        assert signal.indication == "low"
+        assert signal.triggers[0]["knob"] == "fake_user"
+        assert "human" in signal.triggers[0]["meaning"]
