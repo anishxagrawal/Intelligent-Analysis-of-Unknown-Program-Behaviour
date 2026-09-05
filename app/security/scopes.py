@@ -41,6 +41,15 @@ class Scope(StrEnum):
     #: the one that can add to it.
     TRIAGE_WRITE = "triage:write"
 
+    #: Reading the Stage 6 analysis of a run - the verdict, its confidence, and
+    #: the evidence behind it. Separate from ``triage:read`` because this is the
+    #: one output in the system that carries a judgement: static triage describes,
+    #: the analysis engine decides, and a credential can be allowed to see the
+    #: description without being trusted with the decision. Separate from
+    #: ``samples:download`` for the same reason a triage report is: it is text
+    #: about a run, never the sample's bytes.
+    ANALYSIS_READ = "analysis:read"
+
 
 ALL_SCOPES: frozenset[Scope] = frozenset(Scope)
 

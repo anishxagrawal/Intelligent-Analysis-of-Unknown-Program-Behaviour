@@ -57,6 +57,26 @@ class TriageReportNotFoundError(AppError):
     code = "triage-report-not-found"
 
 
+class RunNotFoundError(AppError):
+    status_code = status.HTTP_404_NOT_FOUND
+    title = "Run Not Found"
+    code = "run-not-found"
+
+
+class AnalysisReportNotFoundError(AppError):
+    """The run exists, and nothing has analysed it yet.
+
+    Distinct from a missing run, and the distinction is the point: one means "we
+    have no record of this run", the other means "the run happened and the analysis
+    engine has not reasoned over it at the current version". A caller polling for a
+    verdict needs to tell those apart.
+    """
+
+    status_code = status.HTTP_404_NOT_FOUND
+    title = "Analysis Report Not Found"
+    code = "analysis-report-not-found"
+
+
 def problem_response(
     *,
     status_code: int,

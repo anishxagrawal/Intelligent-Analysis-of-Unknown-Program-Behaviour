@@ -840,3 +840,62 @@ once there is a query to shape them.
 **No queue yet.** The design puts a queue between detonation and analysis to decouple their rates;
 with replay in place and analysis not yet built, that queue is deferred until there is a real
 consumer to feed.
+
+
+---
+
+# Stage 6 — Analysis Engine
+
+The plan is `docs/plans/stage-6-analysis-engine.md`. This is the stage where a verdict is finally
+reached. Criteria continue from AC-62.
+
+## v19 — Analysis skeleton and dynamic features
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-63 | Analysis over a stored run produces an `AnalysisReport` keyed by run id and analysis version, stored insert-only | `tests/acceptance/test_v19_criteria.py` | done |
+| AC-64 | The analysis runs through the replay seam with no provider and no machine, over a recorded run's stored events | `tests/acceptance/test_v19_criteria.py` | done |
+| AC-65 | The dynamic feature vector is versioned and total: the same shape for any run, defaults present when a sensor recorded nothing | `tests/unit/test_dynamic_features.py`, `tests/acceptance/test_v19_criteria.py` | done |
+| AC-66 | Every finding, and the verdict, carries the identifiers of the events that support it; an unsupported claim cannot be represented | `tests/unit/test_analysis_report.py`, `tests/acceptance/test_v19_criteria.py` | done |
+| AC-67 | A `no_activity_observed` run is never reported as clean; its analysis is `inconclusive` and carries the run outcome | `tests/unit/test_analysis_engine.py`, `tests/acceptance/test_v19_criteria.py` | done |
+| AC-68 | Verdict vocabulary appears only in `app.analysis`; the descriptive stages remain clean | `tests/unit/test_verdict_quarantine.py`, `tests/acceptance/test_v19_criteria.py` | done |
+
+### What "v19 complete" means
+
+The analysis engine runs end to end over recorded telemetry: a stored run's events are handed
+through the replay seam to `analyse`, which builds a dynamic feature vector, runs one rule, reaches
+a verdict with its evidence, and stores an `AnalysisReport` an authorised caller reads at
+`GET /api/v1/runs/{run_id}/analysis`. The report is keyed by run and analysis version and is
+insert-only, so a re-analysis on a newer engine never overwrites what an older one concluded. The
+new unit tests are green, ruff and mypy strict are clean; the DB-backed acceptance criteria are
+written against the v18 fixtures and run wherever the Postgres suite runs.
+
+This is a skeleton, and the boundary it establishes matters more than the detection it ships:
+
+**The verdict is born here, and confined here.** Every stage before Stage 6 is descriptive, and a
+test still scans their output for verdict vocabulary. `app.analysis` is the one package permitted a
+judgement, and the judgement is safe by construction: a `Finding` cannot be built without evidence,
+and an `EvidenceRef` names an event by its index into the run's normalised stream rather than
+copying it, so a stored verdict is always decomposable into what produced it and can never drift
+from it.
+
+**Silence is still not clean.** A `no_activity_observed` run yields an `inconclusive` band with the
+run outcome recorded beside it - the honest pairing the project is built around - never a benign
+verdict inferred from absence.
+
+What v19 deliberately does not do:
+
+**One rule, not a rule pack.** The engine ships a single mass-file-write rule, chosen to be trivial
+and honest, purely to exercise the path. The rule pack, the machine-learning classifier, the
+anomaly and similarity layers and the MITRE mapping are v20, v21 and v22, and the verdict a single
+weak rule earns is deliberately low - a confident number with one heuristic behind it is the exact
+dishonesty this stage exists to avoid.
+
+**Replay-only, no worker step.** v19 analyses stored runs on demand through replay. Wiring an
+automatic analysis step onto the detonation worker waits until the detection layers make running it
+every time worthwhile - the v18 queue-versus-endpoint decision, deferred again until there is a
+consumer that earns it.
+
+**No behaviour graph, sequence or embedding.** The three behaviour representations the design calls
+for are v20. v19 produces the flat feature vector the later views and the classifier will be built
+over.

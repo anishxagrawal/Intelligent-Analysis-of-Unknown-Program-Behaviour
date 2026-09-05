@@ -12,8 +12,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from app.analysis.features import DynamicFeatureVector
+from app.analysis.report import Finding, Verdict
 from app.domain.enums import JobStatus, RunOutcome
-from app.domain.models import Job, Sample, StaticReport
+from app.domain.models import AnalysisReport, Job, Sample, StaticReport
 from app.filetypes.base import FileType
 from app.triage.base import TriageStatus
 from app.triage.profile import DetonationProfile, build_detonation_profile
@@ -262,4 +264,77 @@ class TriageReportRead(BaseModel):
             feature_vector=vector,
             triage_signal=signal.as_features(),
             detonation_profile=profile,
+        )
+
+
+class AnalysisReportRead(BaseModel):
+    """What the Stage 6 analysis engine concluded about one run.
+
+    This is the one response in the API that carries a judgement. It is still
+    evidence-bound: every finding, and the verdict, names the events it rests on by
+    their index into the run's normalised stream, so a client can show a verdict
+    beside exactly what produced it. ``run_outcome`` sits next to the verdict so the
+    honest pairing is visible - a ``no_activity_observed`` run with an
+    ``inconclusive`` band is a run that did nothing, reported as such, never as clean.
+
+    Sample-derived values inside the dynamic features and evidence are
+    attacker-controlled text. They are data; a client rendering them must treat them
+    as such.
+    """
+
+    run_id: uuid.UUID
+    sample_sha256: str
+    analysis_version: str = Field(
+        description="Which build of the analysis engine produced this report.",
+    )
+    run_outcome: RunOutcome | None = Field(
+        default=None,
+        description="The detonation outcome this analysis was run against, if a run is known.",
+    )
+    created_at: datetime
+    app_version: str
+
+    events_analysed: int = Field(
+        description="How many events the engine reasoned over.",
+    )
+    stream_truncated: bool = Field(
+        description="Whether the analysed event stream was capped upstream.",
+    )
+
+    dynamic_features: DynamicFeatureVector = Field(
+        description=(
+            "The versioned, fixed-shape projection of the run's behaviour that detection "
+            "reads. Every field is a count or a span; none is a verdict."
+        ),
+    )
+    findings: list[Finding] = Field(
+        description="What the engine matched, each with the evidence it rests on.",
+    )
+    verdict: Verdict = Field(
+        description=(
+            "The engine's conclusion: an ordinal band, a confidence, and the evidence "
+            "behind it. Inconclusive is the honest floor and never a claim of cleanliness."
+        ),
+    )
+
+    @classmethod
+    def from_row(cls, row: AnalysisReport) -> AnalysisReportRead:
+        """Reconstruct the typed report from a stored row.
+
+        The JSONB documents are validated on the way out, the same way stored events
+        are on replay: a stored document that no longer fits the schema is a version
+        drift worth failing on, not something to read past.
+        """
+        return cls(
+            run_id=row.run_id,
+            sample_sha256=row.sample_sha256,
+            analysis_version=row.analysis_version,
+            run_outcome=row.run_outcome,
+            created_at=row.created_at,
+            app_version=row.app_version,
+            events_analysed=row.events_analysed,
+            stream_truncated=row.stream_truncated,
+            dynamic_features=DynamicFeatureVector.model_validate(row.dynamic_features),
+            findings=[Finding.model_validate(entry) for entry in row.findings],
+            verdict=Verdict.model_validate(row.verdict),
         )

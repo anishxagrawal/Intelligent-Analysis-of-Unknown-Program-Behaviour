@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import register_error_handlers
-from app.api.routes import health, jobs, samples, submissions
+from app.api.routes import health, jobs, runs, samples, submissions
 from app.config import Settings, get_settings
 from app.db.session import create_engine, create_sessionmaker
 from app.logging import configure_logging, get_logger, set_request_id
@@ -148,6 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(jobs.router, prefix=settings.api_prefix)
+    app.include_router(runs.router, prefix=settings.api_prefix)
     app.include_router(samples.router, prefix=settings.api_prefix)
     app.include_router(submissions.router, prefix=settings.api_prefix)
 

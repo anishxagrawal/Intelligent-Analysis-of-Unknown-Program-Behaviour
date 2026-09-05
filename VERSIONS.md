@@ -534,6 +534,50 @@ reads exactly what a live analysis would have, and knows if the stream was trunc
 
 ---
 
+## Stage 6 — version summary
+
+The plan, with the reasoning behind each version, is `docs/plans/stage-6-analysis-engine.md`.
+Stage 6 is the analysis engine: the first and only place in the project permitted to reach a
+verdict. Every stage before it is descriptive on purpose; here that rule is lifted, confined to
+`app.analysis`, and made safe by a single discipline - a verdict is a conclusion with its evidence
+attached, or it cannot be represented.
+
+| Version | Name | Difficulty | Estimate | What exists at the end | Status |
+|---|---|---|---|---|---|
+| **v19** | Analysis skeleton and dynamic features | Moderate | 2-3 days | A dynamic feature vector, an `AnalysisReport` stored per run and analysis version, the analysis seam wired through replay, and one rule-based finding - the first evidence-linked verdict | done |
+| **v20** | Behaviour representation | **Hard** | 3-4 days | The behaviour graph, the action sequence, and a vector embedding to a similarity index | pending |
+| **v21** | Detection layers | **Hard** | 4-5 days | Four detection layers combined into a verdict and confidence, each layer's contribution recorded | pending |
+| **v22** | Threat interpretation | Moderate | 2-3 days | MITRE ATT&CK mapping with evidence links, the risk score and confidence, the Stage 6 read API in full | pending |
+| **v22b** | Calibrated evasion signal | Moderate | 2-3 days | v12b's `woke_under` evidence turned into a calibrated evasion number - the novelty's final piece | pending |
+
+### v19 — Analysis skeleton and dynamic features
+
+**Goal:** one analysis path that runs over a stored run and produces a stored, readable report,
+with no detection cleverness in it. The v6 and v14 lesson a third time: prove the report, the seam
+and the storage before any layer that could be wrong for a second reason.
+
+**Delivers**
+- `DynamicFeatureVector` (`app/analysis/features.py`): a versioned, total, descriptive projection
+  of a run's events - per-sensor counts, process fan-out, distinct files written, distinct hosts
+  contacted, span. The behavioural counterpart to the static feature vector, under the same three
+  contract properties. A silent run is the all-zero vector, not a missing one
+- `AnalysisReport`, `Finding`, `EvidenceRef`, `Verdict` (`app/analysis/report.py`): the report is
+  keyed by run and analysis version, insert-only. A `Finding` cannot be built without evidence, and
+  an `EvidenceRef` names an event by its index into the run's normalised stream or a static-feature
+  field - it never copies content, so evidence cannot drift from what it cites
+- `analyse` and `analysis_for` (`app/analysis/engine.py`): the analysis function, shaped to drop
+  into the replay seam so `replay_run(session, run_id, analysis_for(...))` produces a full report
+  from a stored run - AC-62 made concrete by a real analysis. One rule, mass-file-write, exercises
+  the path; the verdict it earns is deliberately low
+- Storage, migration `0008`, the `analysis:read` scope, and `GET /api/v1/runs/{run_id}/analysis`
+
+**The boundary this version establishes:** the report is a conclusion *plus its evidence*, the
+verdict lives in one package, and a run that observed nothing yields `INCONCLUSIVE` - never a clean
+verdict inferred from absence. Everything after v19 adds detection power inside a frame that already
+refuses an unsupported claim.
+
+---
+
 ## Beyond Stage 1
 
 ```

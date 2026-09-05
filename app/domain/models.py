@@ -617,3 +617,85 @@ class TelemetryTrace(Base):
             f"<TelemetryTrace run={self.run_id} sample={self.sample_sha256[:12]}... "
             f"events={self.event_count} truncated={self.truncated}>"
         )
+
+
+class AnalysisReport(Base):
+    """What the Stage 6 analysis engine concluded about one run.
+
+    Keyed to the run that produced the telemetry and to the analysis version that
+    reasoned over it, insert-only like a triage report and a telemetry trace: a
+    re-analysis on a newer engine inserts another row and the earlier conclusion
+    survives, so a verdict explained months later can be traced to exactly what the
+    engine said at the time.
+
+    This is the one table in the schema that records a *judgement*. Every stage
+    before it is deliberately descriptive; here the verdict finally appears - a band
+    and a confidence - but never on its own: ``findings`` and the verdict's evidence
+    carry the identifiers of the events they rest on, so a stored verdict is always
+    decomposable into what produced it. A verdict with nothing behind it is not
+    representable upstream and is not stored here.
+
+    ``run_outcome`` is carried beside the verdict so the two are read together. A
+    ``no_activity_observed`` run whose verdict band is ``inconclusive`` is the honest
+    pairing this project is built around: silence is recorded, and it is never
+    dressed up as a clean result.
+    """
+
+    __tablename__ = "analysis_reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("run_records.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    sample_sha256: Mapped[str] = mapped_column(
+        String(SHA256_LENGTH),
+        ForeignKey("samples.sha256", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+
+    #: Which build of the analysis engine produced this. Part of the lookup key, so
+    #: a report written by an older engine is never silently reused by a newer one -
+    #: the same argument that keys a triage report by analyzer version.
+    analysis_version: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+
+    #: The detonation outcome this analysis was run against, kept so the verdict is
+    #: read beside the outcome that produced its events. Nullable because an analysis
+    #: can be replayed over a bare event stream with no run record to hand.
+    run_outcome: Mapped[RunOutcome | None] = mapped_column(
+        RUN_OUTCOME_ENUM, nullable=True, index=True
+    )
+
+    #: The dynamic feature vector, as a JSON document. Versioned inside the document
+    #: so a consumer keys its columns to the schema it was built under.
+    dynamic_features: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+    #: One entry per finding: the rule, its summary, and the evidence references it
+    #: rests on. Never empty per finding - an unsupported finding cannot be built.
+    findings: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+
+    #: The verdict document: band, confidence, and the evidence rolled up from the
+    #: findings. The one judgement in the schema, stored whole.
+    verdict: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+    #: The verdict band, denormalised out of ``verdict`` so "which runs were raised
+    #: above inconclusive" is an indexable query rather than a JSON traversal. Stored
+    #: as the band's lowercase name for the same readability reason the enums are.
+    verdict_band: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+
+    #: How many events the engine reasoned over, and whether that stream was capped
+    #: upstream - so a stored verdict says whether it saw the whole run.
+    events_analysed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    stream_truncated: Mapped[bool] = mapped_column(default=False, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False, index=True
+    )
+    app_version: Mapped[str] = mapped_column(String(32), default=APP_VERSION, nullable=False)
+
+    def __repr__(self) -> str:
+        return (
+            f"<AnalysisReport run={self.run_id} sample={self.sample_sha256[:12]}... "
+            f"version={self.analysis_version} band={self.verdict_band}>"
+        )
