@@ -29,13 +29,22 @@ async def _queue_with_one_job() -> tuple[InMemoryJobQueue, uuid.UUID]:
 
 
 class ExplodingQueue:
-    """A queue whose sweep always fails, to prove the loop survives it."""
+    """A queue whose sweep always fails, to prove the loop survives it.
 
-    def __init__(self) -> None:
+    It counts its calls and announces the one the test is waiting for, so the
+    test can wait on the event rather than on a wall-clock interval the
+    platform's timer resolution may not deliver.
+    """
+
+    def __init__(self, announce_at: int = 2) -> None:
         self.calls = 0
+        self._announce_at = announce_at
+        self.reached = asyncio.Event()
 
     async def reap_expired(self, max_attempts: int) -> ReapResult:
         self.calls += 1
+        if self.calls >= self._announce_at:
+            self.reached.set()
         raise RuntimeError("database unreachable")
 
 
@@ -83,14 +92,16 @@ async def test_a_factory_is_called_for_each_sweep() -> None:
 
 async def test_the_loop_survives_a_failing_sweep() -> None:
     """A database blip must not silently stop the only thing recovering lost jobs."""
-    queue = ExplodingQueue()
+    queue = ExplodingQueue(announce_at=2)
     reaper = Reaper(queue=queue, max_attempts=3, interval_seconds=0.01)
 
     task = asyncio.create_task(reaper.run_forever())
-    await asyncio.sleep(0.05)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    try:
+        await asyncio.wait_for(queue.reached.wait(), timeout=5.0)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
     assert queue.calls > 1
 
