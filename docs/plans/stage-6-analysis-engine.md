@@ -1,7 +1,7 @@
 # Stage 6 — Analysis Engine: plan
 
-Status: v19 built and green (unit-verified; DB-backed acceptance written and run wherever Postgres
-is available). v20–v22b sketched and revised as each is built. Stages 1 (v0–v5), 2 (v6–v10),
+Status: v19 and v20 built and green (unit-verified; DB-backed acceptance written and run wherever
+Postgres is available). v21–v22b sketched and revised as each is built. Stages 1 (v0–v5), 2 (v6–v10),
 3 (v11–v12c), 4 (v14–v16) and 5 (v17–v18) are complete and green; v13 (real hypervisor) remains
 deliberately deferred.
 
@@ -98,7 +98,7 @@ Stage 6 is, like Stage 3, mostly assembly of parts that already exist. Reuse, do
 | Version | Name | Difficulty | Estimate | What exists at the end |
 |---|---|---|---|---|
 | **v19** | Analysis skeleton and dynamic features | Moderate | 2–3 days | `AnalysisReport` stored per run and analysis version; the dynamic feature vector; the analysis seam wired through replay; a single rule-based finding to exercise the whole path end to end — and the first, quarantined, evidence-linked verdict |
-| **v20** | Behaviour representation | **Hard** | 3–4 days | The behaviour graph, the action sequence, and a vector embedding written to a similarity index |
+| **v20** | Behaviour representation | **Hard** | 3–4 days | The behaviour graph, the action sequence, and a vector embedding written to a similarity index — built |
 | **v21** | Detection layers | **Hard** | 4–5 days | The four detection layers combined into a verdict and a confidence, each layer's contribution recorded separately |
 | **v22** | Threat interpretation | Moderate | 2–3 days | MITRE ATT&CK mapping with evidence links; the risk score and confidence value; Stage 6 read API |
 | **v22b** | Calibrated evasion signal | Moderate | 2–3 days | v12b's `woke_under` evidence turned into a calibrated evasion number — the novelty's final piece |
@@ -145,12 +145,48 @@ detection power inside a frame that already refuses an unsupported claim.
 
 ---
 
-### v20 — Behaviour representation (sketch)
+### v20 — Behaviour representation
 
-Build the three views the design calls for: a behaviour graph (processes, files, registry keys and
-hosts as nodes; observed interactions as edges), an ordered action sequence, and a vector embedding
-written to a similarity index behind a protocol so the index backend can be swapped. Each view is
-derived from the same event stream and carries the event ids its nodes and edges came from.
+Built. The three views the design calls for, each derived from the same event stream, with no
+detection over any of them - the split v19 made between the report and the rule, one level up.
+
+**Delivers**
+
+- **`BehaviourGraph`** (`app/analysis/graph.py`): processes, files, registry keys and hosts as
+  nodes; observed interactions as edges, aggregated per (source, target, action) so a loop is one
+  edge with many observations. Every edge carries the indices of the events that drew it.
+- **`ActionSequence`** (`app/analysis/sequence.py`): one `sensor/action` token per event in observed
+  order, position equal to event index, with bigram and trigram counts and a repetition ratio.
+- **`BehaviourEmbedding`** (`app/analysis/embedding.py`): a versioned, fixed-width, unit-length
+  vector built by feature hashing over the sequence, the graph summary and the dynamic vector.
+- **`SimilarityIndex`** (`app/analysis/similarity.py`): the protocol plus an exact, offline,
+  in-memory backend, keyed to an embedding version it refuses to mix.
+- Report fields, migration `0009`, read-schema exposure, `ANALYSIS_VERSION` at `2`, and AC-69 to
+  AC-73.
+
+**Three questions this version settled from working code.**
+
+1. **What a report stores.** Summaries of the graph and the sequence, the embedding whole. Both
+   views are exactly rebuildable from the retained events, so storing them per report would copy
+   thousands of sample-derived paths and hosts into the database; an embedding is sixty-four floats
+   the index is keyed to, and recomputing it on a later build would silently change what a stored
+   neighbour meant.
+2. **What the sequence alphabet is.** The sensor and the dotted action, and nothing from `target` or
+   `details`. A sample that can write a path could otherwise write the vocabulary a model is later
+   trained over - growing it without bound and poisoning it on the way.
+3. **Which hash.** BLAKE2b from `hashlib`, not Python's `hash`, which is randomised per interpreter
+   for strings. An index written today must match a vector built next month in another process, and
+   a per-process hash would make stored neighbours quietly wrong rather than loudly broken. There is
+   a test that runs the build in two subprocesses for exactly this reason.
+
+**Where indexing happens.** Not inside `analyse`. The analysis stays a pure function of a run's
+events - that is what makes it the replay seam and testable without a database - and `index_report`
+is the one impure call beside it, so a re-analysis over ten thousand historical runs decides for
+itself whether it is populating the index or only reading it.
+
+**What v20 does not do.** No detection over the views (v21), no learned embedding and no approximate
+nearest-neighbour backend (the protocol is the seam for when scale warrants one), and no
+cross-run comparison of a single sample's behaviour, which belongs with v22b.
 
 ### v21 — Detection layers (sketch)
 
@@ -180,7 +216,7 @@ form — computed over recorded campaigns, replayable, and versioned like every 
 
 ## 5. Acceptance criteria to add
 
-Continuing from AC-62. v19's criteria are stated now; later versions' are added as each is built.
+Continuing from AC-62. v19's and v20's criteria are stated; later versions' are added as each is built.
 
 | ID | Requirement |
 |---|---|
@@ -190,6 +226,11 @@ Continuing from AC-62. v19's criteria are stated now; later versions' are added 
 | AC-66 | Every finding, and the verdict, carries the identifiers of the events that support it; an unsupported claim cannot be represented |
 | AC-67 | A `no_activity_observed` run is never reported as clean; its analysis is `inconclusive` and records the run outcome beside the verdict (attaching the v12b evasion campaign as evidence is v22b) |
 | AC-68 | Verdict vocabulary appears only in `app.analysis`; the descriptive stages remain clean, re-proving AC-41 with the boundary now crossed on one side only |
+| AC-69 | The behaviour graph is derived from a run's events, with processes, files, registry keys and hosts as nodes, and every edge carries the indices of the events that drew it |
+| AC-70 | The action sequence preserves the observed order, is bounded, and records when a cap removed a tail |
+| AC-71 | The behaviour embedding is versioned, fixed-width and deterministic across processes: the same stored run re-analysed produces the same vector |
+| AC-72 | Similarity search runs behind a protocol over an offline index, and neither the index nor a hit carries sample-derived text |
+| AC-73 | No behaviour representation contains verdict vocabulary - AC-41's check extended to the three views inside the one package permitted to judge |
 
 ## 6. Open questions to settle before v19
 
@@ -222,6 +263,23 @@ Continuing from AC-62. v19's criteria are stated now; later versions' are added 
 4. **Storage and read.** The table, the migration, `analysis:read`, the endpoint, and the AC-41
    re-scope test.
 5. **Green.** Full suite, coverage gate, ruff, mypy strict.
+
+### v20 phases
+
+| Phase | Name | What it proves | Status |
+|---|---|---|---|
+| 20.1 | Behaviour graph | Nodes and edges derived from events, identity rules that do not merge distinct things, evidence on every edge, and caps that say what they refused | done |
+| 20.2 | Action sequence | Observed order preserved, a closed token vocabulary, n-grams, and a length cap that drops a tail and records it | done |
+| 20.3 | Behaviour embedding | A versioned fixed-width vector, deterministic across processes, with magnitude divided out so proportion decides similarity | done |
+| 20.4 | Similarity index | The protocol the v21 layer codes against, an exact offline backend, and a version mismatch that raises rather than scoring | done |
+| 20.5 | Wiring and storage | The views on the report, migration `0009`, the read schema, and `ANALYSIS_VERSION` bumped to `2` | done |
+| 20.6 | Green | Unit suite, AC-69 to AC-73, the AC-41 vocabulary check extended to the views, ruff, mypy strict | done |
+
+The evidence type moved to `app/analysis/evidence.py` in 20.1 and is re-exported from
+`app.analysis.report`: the graph cites evidence on every edge and the report carries a graph
+summary, so leaving the type beside the report would have made the two modules import each other.
+A reference is the most widely depended-on type in the package and belongs at the bottom of its
+import graph.
 
 ## 8. What Stage 6 deliberately does not do
 

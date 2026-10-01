@@ -7,6 +7,11 @@ engine conclude at the time" always has an answer.
 Lookup is by run and analysis version together. Dropping the version from the key
 would mean a newer engine silently reusing an older engine's verdict, which is the
 quiet failure that makes a re-analysis pointless.
+
+The v20 behaviour views are written as ``None`` when a report does not carry them,
+rather than as an empty document. A report from the v19 engine has no graph; a report
+from the v20 engine over a silent run has an empty one. Those are different facts and
+the column keeps them different.
 """
 
 from __future__ import annotations
@@ -43,6 +48,19 @@ async def save_report(
         verdict_band=verdict.band.name.lower(),
         events_analysed=report.events_analysed,
         stream_truncated=report.stream_truncated,
+        graph_summary=(
+            report.graph_summary.model_dump(mode="json")
+            if report.graph_summary is not None
+            else None
+        ),
+        sequence_summary=(
+            report.sequence_summary.model_dump(mode="json")
+            if report.sequence_summary is not None
+            else None
+        ),
+        behaviour_embedding=(
+            report.embedding.model_dump(mode="json") if report.embedding is not None else None
+        ),
     )
     session.add(row)
     return row

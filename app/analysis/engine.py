@@ -6,11 +6,14 @@ function, so a stored run can be re-analysed with no provider and no machine the
 moment a newer engine exists - the promise the telemetry store was built to keep
 (AC-62), now collected by a real analysis rather than a summary.
 
-v19 is the skeleton. It ships one rule, deliberately trivial and honest, purely to
-prove the path: a mass-file-write pattern, the shape a run rewriting many distinct
-paths shows. The rule pack, the machine-learning models, the anomaly and similarity
-layers and the MITRE mapping are v20, v21 and v22. What matters here is the frame
-they will slot into:
+v19 built the skeleton and shipped one rule - a mass-file-write pattern - purely to
+prove the path. v20 adds the three behaviour representations the detection layers will
+read: the graph of what acted on what, the ordered action sequence, and the embedding
+that makes two runs comparable. They are *representations*, not detections: nothing
+here judges them, and the layers that will - rules over the graph, a classifier over
+the vectors, anomaly detection, similarity search - are v21.
+
+The frame every one of them slots into:
 
 - Every finding carries the indices of the events it matched on, so it is
   explicable by construction.
@@ -26,7 +29,9 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 
+from app.analysis.embedding import BehaviourEmbedding, build_behaviour_embedding
 from app.analysis.features import DynamicFeatureVector, build_dynamic_feature_vector
+from app.analysis.graph import BehaviourGraph, build_behaviour_graph
 from app.analysis.report import (
     ANALYSIS_VERSION,
     AnalysisReport,
@@ -35,6 +40,8 @@ from app.analysis.report import (
     Verdict,
     VerdictBand,
 )
+from app.analysis.sequence import ActionSequence, build_action_sequence
+from app.analysis.similarity import SimilarityIndex
 from app.domain.enums import RunOutcome
 from app.telemetry.event import Event, EventSensor
 
@@ -132,6 +139,8 @@ def analyse(
     if dynamic_features is None:
         dynamic_features = build_dynamic_feature_vector(events)
 
+    graph, sequence, embedding = build_views(events, dynamic_features=dynamic_features)
+
     executed = run_outcome not in _NON_EXECUTING_OUTCOMES and len(events) > 0
     findings = detect_findings(events) if executed else []
     verdict = _verdict_from(findings, executed=executed)
@@ -146,7 +155,58 @@ def analyse(
         stream_truncated=stream_truncated,
         findings=tuple(findings),
         verdict=verdict,
+        graph_summary=graph.summarise(),
+        sequence_summary=sequence.summarise(),
+        embedding=embedding,
     )
+
+
+def build_views(
+    events: list[Event],
+    *,
+    dynamic_features: DynamicFeatureVector | None = None,
+) -> tuple[BehaviourGraph, ActionSequence, BehaviourEmbedding]:
+    """Build the three behaviour views over one run's events.
+
+    Returned whole, not summarised, because the caller inside :func:`analyse` wants the
+    summaries while a caller doing graph work wants the graph. The embedding is built
+    last and from the other two, which is the only ordering dependency between them.
+
+    The views are built for every run, including one that did not execute. A silent run
+    has an empty graph, an empty sequence and an all-zero embedding, and those are facts
+    worth storing: "the engine looked and the behaviour was empty" and "the engine did
+    not look" must not read the same, which is the same argument that makes the silent
+    trace an empty list rather than a missing one.
+    """
+    if dynamic_features is None:
+        dynamic_features = build_dynamic_feature_vector(events)
+
+    graph = build_behaviour_graph(events)
+    sequence = build_action_sequence(events)
+    embedding = build_behaviour_embedding(
+        sequence=sequence,
+        graph_summary=graph.summarise(),
+        dynamic_features=dynamic_features,
+    )
+    return graph, sequence, embedding
+
+
+async def index_report(index: SimilarityIndex, report: AnalysisReport) -> bool:
+    """Add a report's embedding to a similarity index, if it has one.
+
+    Separate from :func:`analyse` on purpose. ``analyse`` is a pure function of a run's
+    events - that is what lets it be the replay seam and be tested without a database -
+    and an index write is neither pure nor synchronous. Keeping them apart means a
+    re-analysis over ten thousand historical runs decides for itself whether it is
+    populating the index or only reading.
+
+    Returns whether anything was indexed, so a caller handed a v1 report - which has no
+    embedding - sees that rather than assuming a write happened.
+    """
+    if report.embedding is None:
+        return False
+    await index.add(report.run_id, report.sample_sha256, report.embedding)
+    return True
 
 
 def analysis_for(

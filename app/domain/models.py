@@ -684,6 +684,24 @@ class AnalysisReport(Base):
     #: as the band's lowercase name for the same readability reason the enums are.
     verdict_band: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
 
+    #: The shape of the run's behaviour graph and action sequence - counts, widths and
+    #: what the caps discarded. Summaries rather than the views themselves: both are
+    #: exactly rebuildable from the retained events, and storing a full graph per report
+    #: would copy thousands of sample-derived paths and hosts into this table.
+    #:
+    #: Nullable because a report written by the v19 engine has neither. A default would
+    #: be worse than a null here: an empty summary and an unbuilt one would then read
+    #: the same, and "the graph was empty" is a fact about the run while "there is no
+    #: graph" is a fact about the engine.
+    graph_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    sequence_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+    #: The behaviour embedding, stored whole - it is a short list of floats, and the
+    #: similarity index is keyed to exactly these numbers, so recomputing it later from
+    #: a different build would silently change what a stored neighbour meant. Carries
+    #: its own version inside the document, like every other vector here.
+    behaviour_embedding: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
     #: How many events the engine reasoned over, and whether that stream was capped
     #: upstream - so a stored verdict says whether it saw the whole run.
     events_analysed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

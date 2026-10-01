@@ -545,7 +545,7 @@ attached, or it cannot be represented.
 | Version | Name | Difficulty | Estimate | What exists at the end | Status |
 |---|---|---|---|---|---|
 | **v19** | Analysis skeleton and dynamic features | Moderate | 2-3 days | A dynamic feature vector, an `AnalysisReport` stored per run and analysis version, the analysis seam wired through replay, and one rule-based finding - the first evidence-linked verdict | done |
-| **v20** | Behaviour representation | **Hard** | 3-4 days | The behaviour graph, the action sequence, and a vector embedding to a similarity index | pending |
+| **v20** | Behaviour representation | **Hard** | 3-4 days | The behaviour graph, the action sequence, and a vector embedding to a similarity index | done |
 | **v21** | Detection layers | **Hard** | 4-5 days | Four detection layers combined into a verdict and confidence, each layer's contribution recorded | pending |
 | **v22** | Threat interpretation | Moderate | 2-3 days | MITRE ATT&CK mapping with evidence links, the risk score and confidence, the Stage 6 read API in full | pending |
 | **v22b** | Calibrated evasion signal | Moderate | 2-3 days | v12b's `woke_under` evidence turned into a calibrated evasion number - the novelty's final piece | pending |
@@ -575,6 +575,50 @@ and the storage before any layer that could be wrong for a second reason.
 verdict lives in one package, and a run that observed nothing yields `INCONCLUSIVE` - never a clean
 verdict inferred from absence. Everything after v19 adds detection power inside a frame that already
 refuses an unsupported claim.
+
+### v20 — Behaviour representation
+
+**Goal:** the three views the detection layers will read, built from the one event stream, with no
+detection in them at all. The same split v19 made between the report and the rule, one level up:
+a representation is wrong for one reason, and a layer reading it is wrong for another.
+
+**Delivers**
+- `BehaviourGraph` (`app/analysis/graph.py`): processes, files, registry keys and hosts as nodes;
+  every observed interaction as an edge, aggregated per source, target and action, so a loop
+  rewriting one file is one edge with a thousand observations. Every edge carries the indices of
+  the events that drew it. Node identity is kind-prefixed and a process is identified by pid *and*
+  image name, because either alone merges two processes that are not one
+- `ActionSequence` (`app/analysis/sequence.py`): the run as an ordered word - one `sensor/action`
+  token per event, position equal to event index - with bigram and trigram counts and a repetition
+  ratio. The token vocabulary is deliberately closed: nothing from `target` or `details` enters it
+- `BehaviourEmbedding` (`app/analysis/embedding.py`): a versioned, fixed-width, unit-length vector
+  built by feature hashing over the other two views and the dynamic vector. BLAKE2b rather than
+  Python's `hash`, because the latter is randomised per process and an index written today must
+  match a vector built next month
+- `SimilarityIndex` and `InMemorySimilarityIndex` (`app/analysis/similarity.py`): the protocol the
+  v21 similarity layer codes against, and the one backend that exists. Offline, exact, and keyed to
+  an embedding version it refuses to mix
+- Report, storage and read: `graph_summary`, `sequence_summary` and the embedding on
+  `AnalysisReport`, migration `0009`, and all three on the read schema. `ANALYSIS_VERSION` is `2`
+- AC-69 to AC-73 in `ACCEPTANCE.md`, and the AC-41 vocabulary check extended to the three views
+
+**What is stored, and what is not.** The graph and the sequence are stored as *summaries* - counts,
+widths, the common n-grams - while the embedding is stored whole. The asymmetry is the point: both
+views are exactly rebuildable from the retained events, so storing them per report would copy
+thousands of sample-derived paths and hosts into the database for no gain, while an embedding is
+sixty-four floats that the similarity index is keyed to and that a later build would recompute
+differently. A null column means the engine did not build the view; an empty summary means the run
+produced nothing, and the schema keeps those apart.
+
+**The discipline this version establishes:** a representation describes. These three live inside
+`app.analysis`, the one package allowed to judge, which makes them the likeliest place for a
+judgement to leak in disguised as a description - a node kind called `suspicious_process`, an edge
+weight called `threat`. AC-73 scans them for the same vocabulary AC-41 scans the descriptive stages
+for, so the one package with permission to conclude still only concludes in its verdict.
+
+**Nothing reaches the network, again.** The default index is in-memory and local, for the reason v9
+refused reputation lookups: a hosted vector database would mean shipping behavioural profiles of
+samples to a third party, which discloses that this system holds them.
 
 ---
 

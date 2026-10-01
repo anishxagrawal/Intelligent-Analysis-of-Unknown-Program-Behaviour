@@ -899,3 +899,69 @@ consumer that earns it.
 **No behaviour graph, sequence or embedding.** The three behaviour representations the design calls
 for are v20. v19 produces the flat feature vector the later views and the classifier will be built
 over.
+
+
+## v20 — Behaviour representation
+
+| ID | Requirement | Test | Status |
+|---|---|---|---|
+| AC-69 | The behaviour graph is derived from a run's events, with processes, files, registry keys and hosts as nodes, and every edge carries the indices of the events that drew it | `tests/unit/test_behaviour_graph.py`, `tests/acceptance/test_v20_criteria.py` | done |
+| AC-70 | The action sequence preserves the observed order, is bounded, and records when a cap removed a tail | `tests/unit/test_action_sequence.py`, `tests/acceptance/test_v20_criteria.py` | done |
+| AC-71 | The behaviour embedding is versioned, fixed-width and deterministic across processes: the same stored run re-analysed produces the same vector | `tests/unit/test_behaviour_embedding.py`, `tests/acceptance/test_v20_criteria.py` | done |
+| AC-72 | Similarity search runs behind a protocol over an offline index, and neither the index nor a hit carries sample-derived text | `tests/unit/test_similarity_index.py`, `tests/acceptance/test_v20_criteria.py` | done |
+| AC-73 | No behaviour representation contains verdict vocabulary - AC-41's check extended to the three views inside the one package permitted to judge | `tests/unit/test_verdict_quarantine.py`, `tests/acceptance/test_v20_criteria.py` | done |
+
+### What "v20 complete" means
+
+The three behaviour views the design calls for are built from the one event stream and carried on
+the report: the graph of what acted on what, the ordered action sequence, and the fixed-width
+embedding that makes two runs comparable. A similarity index sits behind a protocol with an
+in-memory backend, and a run's embedding goes into it through one explicit call rather than as a
+side effect of analysis. 852 unit tests green, 100% coverage of `app.analysis` under the unit suite
+against the 90% gate, ruff clean, mypy strict clean across 105 files. The seven DB-backed v20
+criteria are written against the v18 fixtures and run wherever the Postgres suite runs.
+
+The disciplines this version is built around:
+
+**A representation describes.** These three views live inside `app.analysis`, the one package
+allowed to reach a verdict, which makes them the likeliest place for a judgement to enter disguised
+as a description - a node kind called `suspicious_process`, an edge weight called `threat`. AC-73
+scans them for the same vocabulary AC-41 scans the descriptive stages for. v20 adds no verdict
+power at all: a run with a graph, a sequence and an embedding and no rule match stays
+`inconclusive`, and the mass-write run earns exactly the low band and low confidence v19 gave it.
+
+**Summaries are stored; the views are rebuilt.** The graph and the sequence are stored as counts and
+widths, not as themselves, because both are exactly recoverable from the retained events and storing
+them per report would copy thousands of sample-derived paths and hosts into the database. The
+embedding is stored whole, because the similarity index is keyed to exactly those numbers and a
+later build would recompute them differently. A null column means the engine built no view; an empty
+summary means the run produced none - different facts, kept different.
+
+**The vocabulary and the index hold no attacker text.** A sequence token is a sensor and an action,
+never a path or a host: a sample that could write the vocabulary could grow it without limit and
+poison what a model later learns over. The embedding is therefore numbers only, and a similarity hit
+is two identifiers and a score, so the one component most likely to be replaced by a third-party
+service later has no sample-derived text in it to leak.
+
+What v20 deliberately does not do:
+
+**No detection over the views.** Rules over the graph, a classifier over the vectors, anomaly
+detection and the similarity *layer* are v21. v20 ships the representations and the index, and the
+one thing it proves about similarity is that a beaconing run ranks a beaconing run above a run that
+touched every sensor once.
+
+**No approximate nearest-neighbour index, and nothing hosted.** The backend is a dictionary scanned
+exhaustively: exact, with no index-build step to go stale, and fast enough for the run counts this
+project will produce. It is also local, for the reason v9 refused reputation lookups - a hosted
+vector database would mean shipping behavioural profiles of samples to a third party. The protocol
+is the seam for when scale warrants a real backend, and this implementation is what the replacement
+gets tested against.
+
+**No embedding learned from data.** Feature hashing needs no training set and no vocabulary file,
+and its collisions are the honest cost: two unrelated features can share a bucket, which is why
+similarity is one input to a verdict in v21 and never proof on its own. A learned embedding needs
+the labelled corpus and the evaluation methodology that v21 brings with it.
+
+**The graph is per run, not per sample.** Comparing a sample's runs to each other - did it behave
+differently the second time, under different evasion knobs - is a question the embedding makes
+answerable, but the answer belongs with the calibrated evasion work in v22b rather than here.

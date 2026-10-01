@@ -12,8 +12,11 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from app.analysis.embedding import BehaviourEmbedding
 from app.analysis.features import DynamicFeatureVector
+from app.analysis.graph import BehaviourGraphSummary
 from app.analysis.report import Finding, Verdict
+from app.analysis.sequence import ActionSequenceSummary
 from app.domain.enums import JobStatus, RunOutcome
 from app.domain.models import AnalysisReport, Job, Sample, StaticReport
 from app.filetypes.base import FileType
@@ -317,6 +320,30 @@ class AnalysisReportRead(BaseModel):
         ),
     )
 
+    graph_summary: BehaviourGraphSummary | None = Field(
+        default=None,
+        description=(
+            "The shape of the run's behaviour graph: counts per node kind, edge count, and "
+            "what the caps discarded. Null on a report written before the views existed; an "
+            "empty summary means the run produced no graph, which is a different thing."
+        ),
+    )
+    sequence_summary: ActionSequenceSummary | None = Field(
+        default=None,
+        description=(
+            "The shape of the run's action sequence: length, vocabulary, the most common "
+            "n-grams and how repetitive it was. The tokens are sensor and action names only - "
+            "no sample-derived text reaches this view."
+        ),
+    )
+    embedding: BehaviourEmbedding | None = Field(
+        default=None,
+        description=(
+            "The run's behaviour embedding - a versioned, fixed-width, unit-length vector "
+            "used for similarity search. Numbers only: it carries no path, host or key."
+        ),
+    )
+
     @classmethod
     def from_row(cls, row: AnalysisReport) -> AnalysisReportRead:
         """Reconstruct the typed report from a stored row.
@@ -337,4 +364,19 @@ class AnalysisReportRead(BaseModel):
             dynamic_features=DynamicFeatureVector.model_validate(row.dynamic_features),
             findings=[Finding.model_validate(entry) for entry in row.findings],
             verdict=Verdict.model_validate(row.verdict),
+            graph_summary=(
+                BehaviourGraphSummary.model_validate(row.graph_summary)
+                if row.graph_summary is not None
+                else None
+            ),
+            sequence_summary=(
+                ActionSequenceSummary.model_validate(row.sequence_summary)
+                if row.sequence_summary is not None
+                else None
+            ),
+            embedding=(
+                BehaviourEmbedding.model_validate(row.behaviour_embedding)
+                if row.behaviour_embedding is not None
+                else None
+            ),
         )

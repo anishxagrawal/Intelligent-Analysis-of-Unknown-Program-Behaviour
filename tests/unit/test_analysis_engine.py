@@ -122,3 +122,68 @@ def test_analysis_for_plugs_into_the_replay_seam() -> None:
 def test_stream_truncated_is_carried() -> None:
     report = _report(_writes(3), run_outcome=RunOutcome.COMPLETED, stream_truncated=True)
     assert report.stream_truncated is True
+
+
+# ---------------------------------------------------------------------------
+# v20 - the report carries the three behaviour views
+# ---------------------------------------------------------------------------
+
+
+def test_a_report_carries_all_three_views() -> None:
+    report = _report(synthetic_trace(), run_outcome=RunOutcome.COMPLETED)
+
+    assert report.graph_summary is not None
+    assert report.sequence_summary is not None
+    assert report.embedding is not None
+    assert report.graph_summary.node_count > 0
+    assert report.sequence_summary.length == len(synthetic_trace())
+
+
+def test_the_views_are_built_for_a_silent_run_too() -> None:
+    """"The engine looked and found nothing" must not read as "the engine did not look"."""
+    report = _report(silent_trace(), run_outcome=RunOutcome.NO_ACTIVITY_OBSERVED)
+
+    assert report.graph_summary is not None
+    assert report.graph_summary.node_count == 0
+    assert report.sequence_summary is not None
+    assert report.sequence_summary.length == 0
+    assert report.embedding is not None
+    assert set(report.embedding.values) == {0.0}
+
+
+def test_the_views_do_not_move_the_verdict() -> None:
+    """A representation is not a detection: v20 adds views, not verdict power.
+
+    The synthetic trace has a graph, a sequence and an embedding and still trips no
+    rule, so it stays inconclusive. The mass-write trace earns exactly what v19 gave
+    it - one weak rule, a low band, a low confidence - and no more for having been
+    represented three ways.
+    """
+    quiet = _report(synthetic_trace(), run_outcome=RunOutcome.COMPLETED)
+    busy = _report(_writes(MASS_FILE_WRITE_THRESHOLD), run_outcome=RunOutcome.COMPLETED)
+
+    assert quiet.graph_summary is not None and quiet.graph_summary.edge_count > 0
+    assert quiet.verdict.band is VerdictBand.INCONCLUSIVE
+    assert quiet.verdict.confidence == 0.0
+
+    assert busy.verdict.band is VerdictBand.LOW
+    assert 0.0 < busy.verdict.confidence <= 0.25
+
+
+def test_the_analysis_version_names_the_build_that_added_the_views() -> None:
+    """A v19 report and a v20 report over the same run are different rows, not one."""
+    from app.analysis.report import ANALYSIS_VERSION
+
+    assert ANALYSIS_VERSION == "2"
+    assert _report(synthetic_trace()).analysis_version == "2"
+
+
+def test_build_views_returns_the_full_views_not_summaries() -> None:
+    """A caller doing graph work wants the graph; ``analyse`` wants the summary."""
+    from app.analysis.engine import build_views
+
+    graph, sequence, embedding = build_views(synthetic_trace())
+
+    assert graph.edges
+    assert sequence.tokens
+    assert embedding.sources == ("sequence", "graph", "features")

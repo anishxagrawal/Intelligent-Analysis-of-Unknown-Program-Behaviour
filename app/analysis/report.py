@@ -17,6 +17,14 @@ deterministically ordered in v17 and retained in v18, so an index is a stable, n
 drifting reference), or a named field of the static feature vector. It never copies
 the evidence's content, so evidence cannot come to disagree with the thing it cites.
 
+**The report carries the shape of the run, not a copy of it.** v20 added the three
+behaviour views - the graph, the sequence and the embedding - and the report holds a
+summary of the first two and the whole of the third. The asymmetry is deliberate: a
+graph and a sequence are exactly rebuildable from the retained events, so storing them
+per report would duplicate the telemetry store in sample-derived text, while an
+embedding is sixty-four floats that a similarity index is keyed to and that a later
+build would recompute differently.
+
 **The lowest verdict is not "clean".** The band defaults to ``INCONCLUSIVE`` - the
 honest non-answer. Silence is reported as inconclusive with the evasion evidence
 attached, never as a benign verdict inferred from absence, which is the refusal the
@@ -26,56 +34,41 @@ whole project is built around.
 from __future__ import annotations
 
 import uuid
-from enum import IntEnum, StrEnum
+from enum import IntEnum
 
 from pydantic import BaseModel, Field
 
+from app.analysis.embedding import BehaviourEmbedding
+from app.analysis.evidence import EvidenceKind, EvidenceRef
 from app.analysis.features import DynamicFeatureVector
+from app.analysis.graph import BehaviourGraphSummary
+from app.analysis.sequence import ActionSequenceSummary
 from app.domain.enums import RunOutcome
+
+#: Re-exported so the import path v19 established keeps working. The definitions
+#: moved to :mod:`app.analysis.evidence` in v20 because the behaviour graph cites
+#: evidence too, and a graph summary lives on the report below - leaving the type
+#: here would have made the two modules import each other.
+__all__ = [
+    "ANALYSIS_VERSION",
+    "AnalysisReport",
+    "EvidenceKind",
+    "EvidenceRef",
+    "Finding",
+    "Verdict",
+    "VerdictBand",
+]
 
 #: The analysis build that produced a report. Bumped when the engine's output for
 #: the same events would change - a new or changed finding, a different verdict
 #: mapping - so a stored report always says which engine reasoned over the run, and
 #: a re-analysis on a newer build is distinguishable from the old one rather than
 #: overwriting it. The report table is keyed by (run, analysis version).
-ANALYSIS_VERSION = "1"
-
-
-class EvidenceKind(StrEnum):
-    """What an :class:`EvidenceRef` points at."""
-
-    #: An event in the run's canonical normalised stream, referenced by index.
-    EVENT = "event"
-    #: A named field of the static feature vector.
-    STATIC_FEATURE = "static_feature"
-
-
-class EvidenceRef(BaseModel):
-    """A pointer from a finding to the thing that supports it.
-
-    Frozen, and content-free by design: it names *where* the evidence is, never
-    what it says, so it cannot drift out of agreement with the run's stored record.
-    """
-
-    model_config = {"frozen": True}
-
-    kind: EvidenceKind
-    #: For ``EVENT``: the zero-based index into the run's canonical event stream.
-    #: ``None`` for a static-feature reference.
-    event_index: int | None = Field(default=None, ge=0)
-    #: For ``STATIC_FEATURE``: the field name on the static feature vector.
-    #: ``None`` for an event reference.
-    feature_name: str | None = None
-
-    @classmethod
-    def event(cls, index: int) -> EvidenceRef:
-        """Reference an event by its index into the run's normalised stream."""
-        return cls(kind=EvidenceKind.EVENT, event_index=index)
-
-    @classmethod
-    def static_feature(cls, name: str) -> EvidenceRef:
-        """Reference a named field of the static feature vector."""
-        return cls(kind=EvidenceKind.STATIC_FEATURE, feature_name=name)
+#:
+#: Bumped to "2" in v20: the report gained the three behaviour views, so a v20 engine
+#: over the same events produces strictly more than a v19 one did. The old row is not
+#: wrong and is not migrated - it is a v1 report, and keyed as one.
+ANALYSIS_VERSION = "2"
 
 
 class Finding(BaseModel):
@@ -161,3 +154,18 @@ class AnalysisReport(BaseModel):
     stream_truncated: bool = False
     findings: tuple[Finding, ...] = ()
     verdict: Verdict = Field(default_factory=Verdict)
+
+    # -- The behaviour views (v20) ----------------------------------------
+    #: The shape of the run's behaviour graph: counts per node kind, edge count, and
+    #: what the caps discarded. The summary rather than the graph, because a full
+    #: graph is thousands of nodes of sample-derived text and is exactly rebuildable
+    #: from the retained events. ``None`` on a report whose engine did not build it.
+    graph_summary: BehaviourGraphSummary | None = None
+    #: The shape of the run's action sequence: length, vocabulary, the common n-grams
+    #: and the repetition ratio. Same reasoning - the full sequence is recomputable.
+    sequence_summary: ActionSequenceSummary | None = None
+    #: The run's behaviour embedding, stored whole because it is sixty-four floats and
+    #: because the similarity index is keyed to exactly these numbers: recomputing it
+    #: later from a different build would silently change what a stored neighbour
+    #: meant.
+    embedding: BehaviourEmbedding | None = None
